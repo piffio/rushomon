@@ -1,14 +1,17 @@
 use crate::kv;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
 use crate::models::{AnalyticsEvent, link::LinkStatus};
-use crate::repositories::{CustomDomainRepository, LinkRepository};
+use crate::repositories::{BlacklistRepository, CustomDomainRepository, LinkRepository};
 use crate::utils::device::{DeviceType, detect_device};
-use crate::utils::{get_client_ip, get_frontend_url, hash_ip, now_timestamp};
+use crate::utils::{
+    TemplateContext, get_client_ip, get_frontend_url, hash_ip, now_timestamp,
+    render_redirect_template, validate_http_url,
+};
 use chrono::TimeZone;
 use std::future::Future;
 use std::pin::Pin;
 use worker::d1::D1Database;
-use worker::{Env, Request, Response, Result, RouteContext, Url, console_log};
+use worker::{Env, Headers, Request, Response, Result, RouteContext, Url, console_log};
 
 /// Determine if the request is on a custom domain by comparing the request host
 /// to the configured `SHORT_DOMAIN`. Returns Some(hostname) if it's a custom domain,
@@ -175,7 +178,48 @@ pub async fn handle_redirect(
         }
     };
 
-    let mut destination_url = Url::parse(effective_destination)?;
+    let rendered_destination;
+    let destination = if mapping.is_template {
+        let Ok(template_context) =
+            TemplateContext::from_request(&req, &short_code, custom_host.is_some())
+        else {
+            log_template_failure(&mapping.link_id, "request_context");
+            return template_failure(not_found_url);
+        };
+        let rendered = match render_redirect_template(effective_destination, &template_context) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                let category = match error {
+                    crate::utils::TemplateError::OutputTooLong => "output_limit",
+                    _ => "render",
+                };
+                log_template_failure(&mapping.link_id, category);
+                return template_failure(not_found_url);
+            }
+        };
+        let Ok(destination) = validate_http_url(&rendered) else {
+            log_template_failure(&mapping.link_id, "invalid_destination");
+            return template_failure(not_found_url);
+        };
+        rendered_destination = destination;
+
+        let Ok(db) = ctx.env.get_binding::<D1Database>("rushomon") else {
+            log_template_failure(&mapping.link_id, "blacklist_unavailable");
+            return template_failure(not_found_url);
+        };
+        let blacklist_result = BlacklistRepository::new()
+            .is_rendered_destination_blacklisted(&db, &rendered_destination)
+            .await;
+        if let Err(category) = template_blacklist_decision(&blacklist_result) {
+            log_template_failure(&mapping.link_id, category);
+            return template_failure(not_found_url);
+        }
+        rendered_destination.as_str()
+    } else {
+        effective_destination
+    };
+
+    let mut destination_url = Url::parse(destination)?;
     let is_mailto = destination_url.scheme() == "mailto";
 
     // UTM tagging and visitor query-param forwarding only make sense for
@@ -230,6 +274,11 @@ pub async fn handle_redirect(
         let _ = headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
         let _ = headers.set("X-Robots-Tag", "noindex, nofollow");
         response
+    } else if mapping.is_template {
+        let headers = Headers::new();
+        headers.set("Location", destination_url.as_str())?;
+        headers.set("Cache-Control", "private, no-store")?;
+        Response::empty()?.with_status(307).with_headers(headers)
     } else {
         let redirect_status = mapping.redirect_type.parse::<u16>().unwrap_or(301);
         Response::redirect_with_status(destination_url, redirect_status)?
@@ -326,4 +375,48 @@ pub async fn handle_redirect(
         response,
         analytics_future: Some(analytics_future),
     })
+}
+
+fn log_template_failure(link_id: &str, category: &str) {
+    console_log!(
+        "{}",
+        serde_json::json!({
+            "event": "template_redirect_failed",
+            "link_id": link_id,
+            "category": category,
+            "level": "warn"
+        })
+    );
+}
+
+fn template_failure(not_found_url: Url) -> Result<RedirectResult> {
+    Ok(RedirectResult {
+        response: Response::redirect_with_status(not_found_url, 302)?,
+        analytics_future: None,
+    })
+}
+
+const fn template_blacklist_decision(
+    result: &Result<bool>,
+) -> std::result::Result<(), &'static str> {
+    match result {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("blacklisted"),
+        Err(_) => Err("blacklist_unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::template_blacklist_decision;
+
+    #[test]
+    fn template_blacklist_errors_fail_closed() {
+        assert_eq!(template_blacklist_decision(&Ok(false)), Ok(()));
+        assert_eq!(template_blacklist_decision(&Ok(true)), Err("blacklisted"));
+        assert_eq!(
+            template_blacklist_decision(&Err(worker::Error::RustError("unavailable".to_string()))),
+            Err("blacklist_unavailable")
+        );
+    }
 }
