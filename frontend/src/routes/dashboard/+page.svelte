@@ -177,6 +177,8 @@
   // Calculate reset countdown
   type ResetInfo = { text: string; date: string } | null;
   let resetInfo = $state<ResetInfo>(null);
+  // Not reactive on purpose: limits the re-fetch below to once per page load.
+  let resetRefreshAttempted = false;
 
   $effect(() => {
     if (!usage?.next_reset?.timestamp) {
@@ -187,9 +189,15 @@
     const diffSeconds = usage.next_reset.timestamp - now;
 
     if (diffSeconds <= 0) {
-      // Reset time passed, refresh the page to get new usage data
-      setTimeout(() => window.location.reload(), 5000);
+      // Reset time passed: re-fetch usage once. If the server still reports a
+      // reset time in the past, hide the countdown rather than loop.
+      if (resetRefreshAttempted) {
+        resetInfo = null;
+        return;
+      }
+      resetRefreshAttempted = true;
       resetInfo = { text: "Refreshing...", date: "" };
+      setTimeout(() => refreshDashboardData(), 5000);
       return;
     }
 
