@@ -96,7 +96,7 @@ pub async fn get_usage(
     use crate::repositories::{
         AnalyticsRepository, BillingRepository, OrgRepository, TagRepository,
     };
-    use chrono::{Datelike, TimeZone};
+    use chrono::Datelike;
 
     let org_repo = OrgRepository::new();
     let billing_repo = BillingRepository::new();
@@ -132,11 +132,7 @@ pub async fn get_usage(
         .await?;
 
     // Calculate next reset time (first day of next month at midnight UTC)
-    let now = chrono::Utc::now();
-    let next_reset = chrono::Utc
-        .with_ymd_and_hms(now.year(), now.month() + 1, 1, 0, 0, 0)
-        .single()
-        .unwrap_or_else(chrono::Utc::now);
+    let next_reset = crate::utils::time::start_of_next_month_utc(chrono::Utc::now());
     let next_reset_timestamp = next_reset.timestamp();
 
     Ok(UsageInfo {
