@@ -8,7 +8,7 @@ import type {
   TagAnalytics,
   TagWithCount,
   UpdateLinkRequest
-} from "$lib/types/api";
+} from "#lib/types/api.ts";
 import { apiClient } from "./client";
 
 export interface ImportLinkRow {

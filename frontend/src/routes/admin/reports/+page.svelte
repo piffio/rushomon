@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
-  import { authApi } from "$lib/api/auth";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
+  import { authApi } from "#lib/api/auth.ts";
   import type {
     AdminReportsResponse,
     LinkReportWithLink,
     User
-  } from "$lib/types/api";
+  } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let reports = $state<LinkReportWithLink[]>([]);

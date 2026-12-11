@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { NotificationPreferences } from "$lib/types/api";
+import type { NotificationPreferences } from "#lib/types/api.ts";
 
 export const notificationsApi = {
   /**

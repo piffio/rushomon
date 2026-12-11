@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import type { BillingStatus } from "$lib/api/billing";
-  import { billingApi } from "$lib/api/billing";
-  import { apiClient } from "$lib/api/client";
-  import { notificationsApi } from "$lib/api/notifications";
-  import { orgsApi } from "$lib/api/orgs";
-  import { apiKeysApi, type ApiKey } from "$lib/api/settings";
-  import Header from "$lib/components/Header.svelte";
-  import type { NotificationPreferences, OrgWithRole } from "$lib/types/api";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import type { BillingStatus } from "#lib/api/billing.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import { apiClient } from "#lib/api/client.ts";
+  import { notificationsApi } from "#lib/api/notifications.ts";
+  import { orgsApi } from "#lib/api/orgs.ts";
+  import { apiKeysApi, type ApiKey } from "#lib/api/settings.ts";
+  import Header from "#lib/components/Header.svelte";
+  import type { NotificationPreferences, OrgWithRole } from "#lib/types/api.ts";
   import type { PageData } from "./$types";
 
   const { data }: { data: PageData } = $props();

@@ -1,4 +1,4 @@
-import type { InitiateTransferResponse, TransferInfo } from "$lib/types/api";
+import type { InitiateTransferResponse, TransferInfo } from "#lib/types/api.ts";
 import { apiClient } from "./client";
 
 export interface BillingStatus {

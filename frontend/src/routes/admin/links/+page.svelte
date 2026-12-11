@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
-  import Pagination from "$lib/components/Pagination.svelte";
-  import type { AdminLink, ApiError } from "$lib/types/api";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
+  import Pagination from "#lib/components/Pagination.svelte";
+  import type { AdminLink, ApiError } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let links = $state<AdminLink[]>([]);

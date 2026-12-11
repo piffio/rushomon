@@ -1,9 +1,9 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { authApi, type AuthProvider } from "$lib/api/auth";
-  import Logo from "$lib/components/Logo.svelte";
-  import SEO from "$lib/components/SEO.svelte";
+  import { authApi, type AuthProvider } from "#lib/api/auth.ts";
+  import Logo from "#lib/components/Logo.svelte";
+  import SEO from "#lib/components/SEO.svelte";
   import { onMount } from "svelte";
 
   let providers = $state<AuthProvider[]>([]);

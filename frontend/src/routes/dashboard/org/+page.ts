@@ -5,6 +5,6 @@ export const load = async ({
 }) => {
   const parentData = await parent();
   return {
-    user: (parentData.user ?? null) as import("$lib/types/api").User | null
+    user: (parentData.user ?? null) as import("#lib/types/api.ts").User | null
   };
 };

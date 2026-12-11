@@ -2,10 +2,10 @@
   import {
     PUBLIC_VITE_API_BASE_URL,
     PUBLIC_VITE_SHORT_LINK_BASE_URL
-  } from "$env/static/public";
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { orgsApi } from "$lib/api/orgs";
-  import type { Link } from "$lib/types/api";
+  } from "$app/env/public";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { orgsApi } from "#lib/api/orgs.ts";
+  import type { Link } from "#lib/types/api.ts";
   import QRCodeStyling from "qr-code-styling";
 
   interface Props {
@@ -30,7 +30,6 @@
     PUBLIC_VITE_SHORT_LINK_BASE_URL ||
     PUBLIC_VITE_API_BASE_URL ||
     "http://localhost:8787";
-
   const tierLevels: Record<string, number> = {
     free: 0,
     pro: 1,
@@ -348,7 +347,7 @@
                     stroke-linejoin="round"
                     stroke-width="2"
                     d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-                  />
+                  ></path>
                 </svg>
                 <div>
                   <p class="text-sm font-semibold text-blue-800 mb-1">
@@ -394,7 +393,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                          />
+                          ></path>
                         </svg>
                         Uploading...
                       {:else}
@@ -409,7 +408,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                          />
+                          ></path>
                         </svg>
                         Choose file
                       {/if}
@@ -450,7 +449,7 @@
                     stroke-linejoin="round"
                     stroke-width="2"
                     d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                  />
+                  ></path>
                 </svg>
                 <div>
                   <p class="text-sm font-semibold text-orange-800 mb-1">
@@ -475,7 +474,7 @@
                         stroke-linejoin="round"
                         stroke-width="2"
                         d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
-                      />
+                      ></path>
                     </svg>
                     Upgrade to Pro
                   </a>

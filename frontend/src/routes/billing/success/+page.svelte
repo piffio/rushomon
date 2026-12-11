@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import Header from "$lib/components/Header.svelte";
-  import Footer from "$lib/components/Footer.svelte";
-  import { authApi } from "$lib/api/auth";
-  import type { User } from "$lib/types/api";
+  import Header from "#lib/components/Header.svelte";
+  import Footer from "#lib/components/Footer.svelte";
+  import { authApi } from "#lib/api/auth.ts";
+  import type { User } from "#lib/types/api.ts";
 
   let currentUser = $state<User | undefined>(undefined);
   let countdown = $state(5);

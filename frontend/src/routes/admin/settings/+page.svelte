@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi, type Discount, type Product } from "$lib/api/admin";
-  import { billingApi, type ProductPrice } from "$lib/api/billing";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi, type Discount, type Product } from "#lib/api/admin.ts";
+  import { billingApi, type ProductPrice } from "#lib/api/billing.ts";
   import {
     DEFAULT_MIN_CUSTOM_CODE_LENGTH,
     DEFAULT_MIN_RANDOM_CODE_LENGTH,
     DEFAULT_SYSTEM_MIN_CODE_LENGTH,
     MAX_SHORT_CODE_LENGTH
-  } from "$lib/constants";
+  } from "#lib/constants.ts";
   import { onMount } from "svelte";
 
   let settings = $state<Record<string, string>>({});

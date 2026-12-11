@@ -1,8 +1,8 @@
-import { linksApi } from "$lib/api/links";
-import { orgsApi } from "$lib/api/orgs";
-import { settingsApi } from "$lib/api/settings";
-import { usageApi } from "$lib/api/usage";
-import type { User } from "$lib/types/api";
+import { linksApi } from "#lib/api/links.ts";
+import { orgsApi } from "#lib/api/orgs.ts";
+import { settingsApi } from "#lib/api/settings.ts";
+import { usageApi } from "#lib/api/usage.ts";
+import type { User } from "#lib/types/api.ts";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async ({ parent, url, depends }) => {

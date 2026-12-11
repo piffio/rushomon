@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import type { User } from "$lib/types/api";
+  import type { User } from "#lib/types/api.ts";
   import Avatar from "./Avatar.svelte";
-  import { clickOutside } from "$lib/utils/clickOutside";
-  import { PUBLIC_VITE_DOCS_URL } from "$env/static/public";
+  import { clickOutside } from "#lib/utils/clickOutside.ts";
+  import { PUBLIC_VITE_DOCS_URL } from "$app/env/public";
 
   const DOCS_URL = PUBLIC_VITE_DOCS_URL || "https://github.com/piffio/rushomon";
 
@@ -53,9 +53,9 @@
     class="flex items-center gap-3 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors"
   >
     <Avatar {user} size="md" />
-    <span class="text-sm font-medium text-gray-700 hidden md:block">
-      {user.name || user.email}
-    </span>
+    <span class="text-sm font-medium text-gray-700 hidden md:block"
+      >{user.name || user.email}</span
+    >
     <svg
       class="w-4 h-4 text-gray-500 transition-transform {showMenu
         ? 'rotate-180'
@@ -69,7 +69,7 @@
         stroke-linejoin="round"
         stroke-width="2"
         d="M19 9l-7 7-7-7"
-      />
+      ></path>
     </svg>
   </button>
 

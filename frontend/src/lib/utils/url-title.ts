@@ -1,4 +1,4 @@
-import { apiClient } from "$lib/api/client";
+import { apiClient } from "#lib/api/client.ts";
 
 interface FetchTitleResponse {
   title: string | null;

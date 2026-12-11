@@ -1,6 +1,6 @@
 import type { RequestHandler } from "./$types";
-import { dev } from "$app/environment";
-import { PUBLIC_PAGES } from "$lib/seo/pages";
+import { dev } from "$app/env";
+import { PUBLIC_PAGES } from "#lib/seo/pages.ts";
 
 function buildSitemap(baseUrl: string): string {
   const lastmod = new Date().toISOString().split("T")[0];

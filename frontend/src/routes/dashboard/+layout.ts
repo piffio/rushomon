@@ -1,4 +1,4 @@
-import type { User } from "$lib/types/api";
+import type { User } from "#lib/types/api.ts";
 import type { LayoutLoad } from "./$types";
 
 export const load: LayoutLoad = async ({ parent }) => {

@@ -1,5 +1,5 @@
-import { browser } from "$app/environment";
-import { setSvelteKitFetch } from "$lib/api/client";
+import { browser } from "$app/env";
+import { setSvelteKitFetch } from "#lib/api/client.ts";
 import { redirect } from "@sveltejs/kit";
 import type { LayoutLoad } from "./$types";
 
@@ -34,7 +34,7 @@ export const load: LayoutLoad = async ({ url, fetch }) => {
 
   try {
     // Import apiClient dynamically to ensure it runs client-side
-    const { authApi } = await import("$lib/api/auth");
+    const { authApi } = await import("#lib/api/auth.ts");
     const user = await authApi.me();
 
     // For public routes, return user if authenticated but don't redirect

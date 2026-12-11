@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { authApi } from "$lib/api/auth";
-  import Footer from "$lib/components/Footer.svelte";
-  import Header from "$lib/components/Header.svelte";
-  import SEO from "$lib/components/SEO.svelte";
-  import type { User } from "$lib/types/api";
+  import { authApi } from "#lib/api/auth.ts";
+  import Footer from "#lib/components/Footer.svelte";
+  import Header from "#lib/components/Header.svelte";
+  import SEO from "#lib/components/SEO.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
   import type { PageData } from "./$types";
 

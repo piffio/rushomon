@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import type { BillingStatus } from "$lib/api/billing";
-  import { billingApi } from "$lib/api/billing";
-  import { resolveLogoUrl } from "$lib/api/client";
-  import type { CreateDomainResponse, CustomDomain } from "$lib/api/domains";
-  import { domainsApi } from "$lib/api/domains";
-  import { tagsApi } from "$lib/api/links";
-  import { orgsApi } from "$lib/api/orgs";
-  import { usageApi } from "$lib/api/usage";
-  import Avatar from "$lib/components/Avatar.svelte";
-  import LoadingButton from "$lib/components/LoadingButton.svelte";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import type { BillingStatus } from "#lib/api/billing.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import { resolveLogoUrl } from "#lib/api/client.ts";
+  import type { CreateDomainResponse, CustomDomain } from "#lib/api/domains.ts";
+  import { domainsApi } from "#lib/api/domains.ts";
+  import { tagsApi } from "#lib/api/links.ts";
+  import { orgsApi } from "#lib/api/orgs.ts";
+  import { usageApi } from "#lib/api/usage.ts";
+  import Avatar from "#lib/components/Avatar.svelte";
+  import LoadingButton from "#lib/components/LoadingButton.svelte";
   import type {
     OrgDetails,
     OrgInvitation,
@@ -19,7 +19,7 @@
     TagAnalytics,
     TagWithCount,
     UsageResponse
-  } from "$lib/types/api";
+  } from "#lib/types/api.ts";
   import type { PageData } from "./$types";
 
   const { data }: { data: PageData } = $props();

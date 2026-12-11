@@ -1,11 +1,11 @@
-import { linksApi } from "$lib/api/links";
-import { usageApi } from "$lib/api/usage";
+import { linksApi } from "#lib/api/links.ts";
+import { usageApi } from "#lib/api/usage.ts";
 import type {
   Link,
   LinkAnalyticsResponse,
   UsageResponse,
   User
-} from "$lib/types/api";
+} from "#lib/types/api.ts";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async ({ params, parent, url }) => {

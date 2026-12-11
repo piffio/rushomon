@@ -1,14 +1,14 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { page } from "$app/stores";
-  import { authApi } from "$lib/api/auth";
-  import { billingApi } from "$lib/api/billing";
-  import Footer from "$lib/components/Footer.svelte";
-  import Header from "$lib/components/Header.svelte";
-  import type { TransferInfo, User } from "$lib/types/api";
+  import { page } from "$app/state";
+  import { authApi } from "#lib/api/auth.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import Footer from "#lib/components/Footer.svelte";
+  import Header from "#lib/components/Header.svelte";
+  import type { TransferInfo, User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
-  const token = $derived($page.params.token ?? "");
+  const token = $derived(page.params.token ?? "");
 
   let currentUser = $state<User | null>(null);
   let transferInfo = $state<TransferInfo | null>(null);
@@ -35,7 +35,7 @@
   async function acceptTransfer() {
     if (!currentUser) {
       // Redirect to login, then back here.
-      goto(`/login?next=${encodeURIComponent($page.url.pathname)}`);
+      goto(`/login?next=${encodeURIComponent(page.url.pathname)}`);
       return;
     }
 
@@ -116,7 +116,7 @@
               stroke-linejoin="round"
               stroke-width="2"
               d="M5 13l4 4L19 7"
-            />
+            ></path>
           </svg>
         </div>
         <h1 class="text-2xl font-bold text-gray-900 mb-2">
@@ -150,7 +150,7 @@
               stroke-linejoin="round"
               stroke-width="2"
               d="M6 18L18 6M6 6l12 12"
-            />
+            ></path>
           </svg>
         </div>
         <h1 class="text-2xl font-bold text-gray-900 mb-2">
@@ -181,7 +181,7 @@
               stroke-linejoin="round"
               stroke-width="2"
               d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
-            />
+            ></path>
           </svg>
         </div>
 
@@ -240,7 +240,7 @@
             <strong>{transferInfo.to_email}</strong> to accept this transfer.
           </div>
           <a
-            href="/login?next={encodeURIComponent($page.url.pathname)}"
+            href="/login?next={encodeURIComponent(page.url.pathname)}"
             class="block w-full text-center px-6 py-3 bg-orange-500 text-white rounded-xl font-medium hover:bg-orange-600 transition-colors"
           >
             Log in to Accept

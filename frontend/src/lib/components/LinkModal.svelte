@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { CustomDomain } from "$lib/api/domains";
-  import { linksApi, tagsApi } from "$lib/api/links";
-  import TagInput from "$lib/components/TagInput.svelte";
+  import type { CustomDomain } from "#lib/api/domains.ts";
+  import { linksApi, tagsApi } from "#lib/api/links.ts";
+  import TagInput from "#lib/components/TagInput.svelte";
   import type {
     CreateLinkRequest,
     Link,
@@ -10,13 +10,13 @@
     UpdateLinkRequest,
     UsageResponse,
     UtmParams
-  } from "$lib/types/api";
-  import { debounce, fetchUrlTitle } from "$lib/utils/url-title";
-  import { backdropClose } from "$lib/actions/backdropClose";
+  } from "#lib/types/api.ts";
+  import { debounce, fetchUrlTitle } from "#lib/utils/url-title.ts";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
   import {
     DEFAULT_MIN_CUSTOM_CODE_LENGTH,
     MAX_SHORT_CODE_LENGTH
-  } from "$lib/constants";
+  } from "#lib/constants.ts";
   import { createEventDispatcher, onMount } from "svelte";
 
   interface Props {

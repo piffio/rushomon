@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { PUBLIC_VITE_DOCS_URL } from "$env/static/public";
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { authApi } from "$lib/api/auth";
-  import { billingApi } from "$lib/api/billing";
-  import { orgsApi } from "$lib/api/orgs";
-  import type { OrgWithRole, User } from "$lib/types/api";
+  import { PUBLIC_VITE_DOCS_URL } from "$app/env/public";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { authApi } from "#lib/api/auth.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import { orgsApi } from "#lib/api/orgs.ts";
+  import type { OrgWithRole, User } from "#lib/types/api.ts";
   import Avatar from "./Avatar.svelte";
   import LoadingButton from "./LoadingButton.svelte";
   import Logo from "./Logo.svelte";
@@ -248,7 +248,7 @@
                     stroke-linejoin="round"
                     stroke-width="2"
                     d="M19 9l-7 7-7-7"
-                  />
+                  ></path>
                 </svg>
               </button>
 
@@ -312,7 +312,7 @@
                                 stroke-linejoin="round"
                                 stroke-width="2"
                                 d="M5 13l4 4L19 7"
-                              />
+                              ></path>
                             </svg>
                           {/if}
                         </button>
@@ -337,7 +337,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M12 4v16m8-8H4"
-                          />
+                          ></path>
                         </svg>
                         Create Organization
                         <span class="ml-auto text-xs text-gray-500"
@@ -359,7 +359,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                          />
+                          ></path>
                         </svg>
                         <span>{ownedOrgCount()}/3 organizations created</span>
                       </div>
@@ -378,7 +378,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                          />
+                          ></path>
                         </svg>
                         <span>Create Organization</span>
                         <span
@@ -401,7 +401,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                          />
+                          ></path>
                         </svg>
                         <span>Create Organization</span>
                         <span
@@ -428,7 +428,7 @@
                             stroke-linejoin="round"
                             stroke-width="2"
                             d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                          />
+                          ></path>
                         </svg>
                         <span>Create Organization</span>
                         <span
@@ -474,14 +474,14 @@
                 stroke-linejoin="round"
                 stroke-width="2"
                 d="M6 18L18 6M6 6l12 12"
-              />
+              ></path>
             {:else}
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"
                 stroke-width="2"
                 d="M4 6h16M4 12h16M4 18h16"
-              />
+              ></path>
             {/if}
           </svg>
         </button>

@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { goto } from "$app/navigation";
-  import { analyticsApi } from "$lib/api/analytics";
-  import OrgLinkSlideOver from "$lib/components/OrgLinkSlideOver.svelte";
+  import { analyticsApi } from "#lib/api/analytics.ts";
+  import OrgLinkSlideOver from "#lib/components/OrgLinkSlideOver.svelte";
   import type {
     OrgAnalyticsResponse,
     TopLinkCount,
     UserAgentCount
-  } from "$lib/types/api";
+  } from "#lib/types/api.ts";
   import {
     ArcElement,
     CategoryScale,
@@ -338,12 +338,12 @@
     if (range.value !== 7) params.set("days", range.value.toString());
     const q = params.toString();
     goto(`/dashboard/analytics${q ? `?${q}` : ""}`, {
-      invalidateAll: true
+      refreshAll: true
     });
   }
 
   function clearCustomRange() {
-    goto("/dashboard/analytics", { invalidateAll: true });
+    goto("/dashboard/analytics", { refreshAll: true });
   }
 
   // ── Date range validation ───────────────────────────────────────────────────
@@ -392,7 +392,7 @@
     customRangeLoading = true;
     showDatePicker = false;
     goto(`/dashboard/analytics?start=${startTs}&end=${endTs}`, {
-      invalidateAll: true
+      refreshAll: true
     });
   }
 

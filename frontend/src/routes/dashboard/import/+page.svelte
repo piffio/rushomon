@@ -1,9 +1,9 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import type { ImportBatchResult, ImportLinkRow } from "$lib/api/links";
-  import { linksApi } from "$lib/api/links";
-  import { MAX_SHORT_CODE_LENGTH } from "$lib/constants";
-  import type { UsageResponse } from "$lib/types/api";
+  import type { ImportBatchResult, ImportLinkRow } from "#lib/api/links.ts";
+  import { linksApi } from "#lib/api/links.ts";
+  import { MAX_SHORT_CODE_LENGTH } from "#lib/constants.ts";
+  import type { UsageResponse } from "#lib/types/api.ts";
   import { SvelteMap } from "svelte/reactivity";
 
   const { data }: { data: { user: unknown; usage: UsageResponse | null } } =

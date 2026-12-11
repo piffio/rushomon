@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
-  import type { BlacklistEntry } from "$lib/types/api";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
+  import type { BlacklistEntry } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let entries = $state<BlacklistEntry[]>([]);

@@ -1,6 +1,6 @@
-import { analyticsApi } from "$lib/api/analytics";
-import { usageApi } from "$lib/api/usage";
-import type { OrgAnalyticsResponse, UsageResponse } from "$lib/types/api";
+import { analyticsApi } from "#lib/api/analytics.ts";
+import { usageApi } from "#lib/api/usage.ts";
+import type { OrgAnalyticsResponse, UsageResponse } from "#lib/types/api.ts";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async ({ parent, url }) => {

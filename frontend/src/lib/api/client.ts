@@ -1,5 +1,5 @@
-import { PUBLIC_VITE_API_BASE_URL } from "$env/static/public";
-import type { ApiError } from "$lib/types/api";
+import { PUBLIC_VITE_API_BASE_URL } from "$app/env/public";
+import type { ApiError } from "#lib/types/api.ts";
 
 const API_BASE_URL = PUBLIC_VITE_API_BASE_URL || "http://localhost:8787";
 const TOKEN_KEY = "rushomon_access_token";
