@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { adminApi } from "$lib/api/admin";
-  import type { AdminApiKey } from "$lib/api/admin";
-  import Pagination from "$lib/components/Pagination.svelte";
+  import { adminApi } from "#lib/api/admin.ts";
+  import type { AdminApiKey } from "#lib/api/admin.ts";
+  import Pagination from "#lib/components/Pagination.svelte";
 
   let keys = $state<AdminApiKey[]>([]);
   let total = $state(0);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { adminApi } from "$lib/api/admin";
+  import { adminApi } from "#lib/api/admin.ts";
 
   const stats = $state({
     totalUsers: 0,

@@ -1,5 +1,5 @@
 import { apiClient, clearAccessToken } from "./client";
-import type { User } from "$lib/types/api";
+import type { User } from "#lib/types/api.ts";
 
 export interface AuthProvider {
   name: string;

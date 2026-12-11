@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import {
     PUBLIC_VITE_API_BASE_URL,
     PUBLIC_VITE_SHORT_LINK_BASE_URL
-  } from "$env/static/public";
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { linksApi } from "$lib/api/links";
-  import type { LinkAnalyticsResponse, TopLinkCount } from "$lib/types/api";
+  } from "$app/env/public";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { linksApi } from "#lib/api/links.ts";
+  import type { LinkAnalyticsResponse, TopLinkCount } from "#lib/types/api.ts";
   import {
     ArcElement,
     CategoryScale,
@@ -46,7 +46,6 @@
   }
 
   const { link, days, onclose }: Props = $props();
-
   const SHORT_LINK_BASE =
     PUBLIC_VITE_SHORT_LINK_BASE_URL ||
     PUBLIC_VITE_API_BASE_URL ||
@@ -238,7 +237,7 @@
                 stroke-linejoin="round"
                 stroke-width="2"
                 d="M5 13l4 4L19 7"
-              />
+              ></path>
             </svg>
           {:else}
             <svg
@@ -252,7 +251,7 @@
                 stroke-linejoin="round"
                 stroke-width="2"
                 d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-              />
+              ></path>
             </svg>
           {/if}
         </button>
@@ -281,7 +280,7 @@
             stroke-linejoin="round"
             stroke-width="2"
             d="M6 18L18 6M6 6l12 12"
-          />
+          ></path>
         </svg>
       </button>
     </div>

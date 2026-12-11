@@ -1,16 +1,16 @@
 <script lang="ts">
   import { goto, invalidate } from "$app/navigation";
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import type { CustomDomain } from "$lib/api/domains";
-  import { domainsApi } from "$lib/api/domains";
-  import { linksApi, tagsApi } from "$lib/api/links";
-  import type { PublicSettings } from "$lib/api/settings";
-  import LinkList from "$lib/components/LinkList.svelte";
-  import LinkModal from "$lib/components/LinkModal.svelte";
-  import Pagination from "$lib/components/Pagination.svelte";
-  import QRCodeModal from "$lib/components/QRCodeModal.svelte";
-  import SearchFilterBar from "$lib/components/SearchFilterBar.svelte";
-  import { DEFAULT_MIN_CUSTOM_CODE_LENGTH } from "$lib/constants";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import type { CustomDomain } from "#lib/api/domains.ts";
+  import { domainsApi } from "#lib/api/domains.ts";
+  import { linksApi, tagsApi } from "#lib/api/links.ts";
+  import type { PublicSettings } from "#lib/api/settings.ts";
+  import LinkList from "#lib/components/LinkList.svelte";
+  import LinkModal from "#lib/components/LinkModal.svelte";
+  import Pagination from "#lib/components/Pagination.svelte";
+  import QRCodeModal from "#lib/components/QRCodeModal.svelte";
+  import SearchFilterBar from "#lib/components/SearchFilterBar.svelte";
+  import { DEFAULT_MIN_CUSTOM_CODE_LENGTH } from "#lib/constants.ts";
   import type {
     ApiError,
     Link,
@@ -18,7 +18,7 @@
     TagWithCount,
     UsageResponse,
     User
-  } from "$lib/types/api";
+  } from "#lib/types/api.ts";
   import { onDestroy, onMount } from "svelte";
   import { SvelteURLSearchParams } from "svelte/reactivity";
 
@@ -251,7 +251,7 @@
       sort = "created";
       selectedTags = [];
 
-      await goto("/dashboard", { invalidateAll: true });
+      await goto("/dashboard", { refreshAll: true });
     }
 
     // Highlight the saved link temporarily
@@ -301,8 +301,8 @@
       const queryString = params.toString();
 
       await goto(`/dashboard${queryString ? `?${queryString}` : ""}`, {
-        replaceState: true,
-        keepFocus: true
+        replace: true,
+        reset: false
       });
 
       const paginatedLinks = await linksApi.list(
@@ -358,8 +358,8 @@
       const queryString = params.toString();
 
       await goto(`/dashboard${queryString ? `?${queryString}` : ""}`, {
-        replaceState: true,
-        keepFocus: true
+        replace: true,
+        reset: false
       });
 
       const paginatedLinks = await linksApi.list(

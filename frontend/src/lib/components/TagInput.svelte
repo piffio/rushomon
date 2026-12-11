@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TagWithCount } from "$lib/types/api";
+  import type { TagWithCount } from "#lib/types/api.ts";
 
   let {
     tags = $bindable<string[]>([]),

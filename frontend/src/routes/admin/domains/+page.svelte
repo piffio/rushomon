@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { adminApi } from "$lib/api/admin";
-  import type { CustomDomain } from "$lib/api/domains";
+  import { adminApi } from "#lib/api/admin.ts";
+  import type { CustomDomain } from "#lib/api/domains.ts";
   import { onMount } from "svelte";
 
   let domains = $state<CustomDomain[]>([]);

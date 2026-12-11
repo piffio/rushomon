@@ -1,14 +1,14 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { authApi } from "$lib/api/auth";
+  import { authApi } from "#lib/api/auth.ts";
   import type {
     BillingAccountSummary,
     BillingAccountsResponse
-  } from "$lib/api/billing";
-  import { billingApi } from "$lib/api/billing";
-  import Footer from "$lib/components/Footer.svelte";
-  import Header from "$lib/components/Header.svelte";
-  import type { User } from "$lib/types/api";
+  } from "#lib/api/billing.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import Footer from "#lib/components/Footer.svelte";
+  import Header from "#lib/components/Header.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let currentUser = $state<User | undefined>(undefined);

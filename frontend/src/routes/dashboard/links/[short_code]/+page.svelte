@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import {
     PUBLIC_VITE_API_BASE_URL,
     PUBLIC_VITE_SHORT_LINK_BASE_URL
-  } from "$env/static/public";
-  import type { UserAgentCount } from "$lib/types/api";
+  } from "$app/env/public";
+  import type { UserAgentCount } from "#lib/types/api.ts";
   import {
     ArcElement,
     BarController,
@@ -127,7 +127,7 @@
     // Set loading state for this specific range
     loadingRange = range.value;
 
-    const params = new SvelteURLSearchParams(page.url.searchParams);
+    const params = new SvelteURLSearchParams(page.url.search);
     if (range.value === 7) {
       params.delete("days");
     } else {
@@ -135,7 +135,7 @@
     }
     const query = params.toString();
     goto(`${page.url.pathname}${query ? `?${query}` : ""}`, {
-      invalidateAll: true
+      refreshAll: true
     });
   }
 
@@ -510,7 +510,7 @@
                       stroke-linejoin="round"
                       stroke-width="2"
                       d="M5 13l4 4L19 7"
-                    />
+                    ></path>
                   </svg>
                 {:else}
                   <svg
@@ -524,7 +524,7 @@
                       stroke-linejoin="round"
                       stroke-width="2"
                       d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                    />
+                    ></path>
                   </svg>
                 {/if}
               </button>
@@ -546,8 +546,13 @@
               <p class="text-3xl font-bold text-orange-600">
                 {analytics.total_clicks_in_range}
               </p>
+
               <p class="text-xs text-gray-500 uppercase tracking-wide">
-                {#if days === 0}All Time{:else}Last {days}d{/if}
+                {#if days === 0}
+                  All Time
+                {:else}
+                  Last {days}d
+                {/if}
               </p>
             </div>
             <div class="w-px h-10 bg-gray-200"></div>
@@ -615,7 +620,7 @@
                     stroke-linejoin="round"
                     stroke-width="2"
                     d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                  />
+                  ></path>
                 </svg>
               {/if}
             </button>
@@ -697,7 +702,7 @@
                   stroke-linejoin="round"
                   stroke-width="2"
                   d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                />
+                ></path>
               </svg>
               <p class="text-center mb-3">
                 This time range exceeds your free tier analytics retention.
@@ -717,7 +722,7 @@
                     stroke-linejoin="round"
                     stroke-width="2"
                     d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
+                  ></path>
                 </svg>
                 Upgrade to view full analytics
               </a>

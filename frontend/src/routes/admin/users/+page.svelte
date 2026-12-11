@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
-  import { authApi } from "$lib/api/auth";
-  import Avatar from "$lib/components/Avatar.svelte";
-  import Pagination from "$lib/components/Pagination.svelte";
-  import type { User } from "$lib/types/api";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
+  import { authApi } from "#lib/api/auth.ts";
+  import Avatar from "#lib/components/Avatar.svelte";
+  import Pagination from "#lib/components/Pagination.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let users = $state<User[]>([]);

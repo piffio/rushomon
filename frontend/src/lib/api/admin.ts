@@ -8,7 +8,7 @@ import type {
   LinkReport,
   ListBillingAccountsResponse,
   User
-} from "$lib/types/api";
+} from "#lib/types/api.ts";
 import { apiClient } from "./client";
 import type { CustomDomain } from "./domains";
 

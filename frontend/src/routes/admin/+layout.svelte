@@ -1,10 +1,10 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { authApi } from "$lib/api/auth";
-  import Avatar from "$lib/components/Avatar.svelte";
-  import UserMenu from "$lib/components/UserMenu.svelte";
-  import type { User } from "$lib/types/api";
+  import { authApi } from "#lib/api/auth.ts";
+  import Avatar from "#lib/components/Avatar.svelte";
+  import UserMenu from "#lib/components/UserMenu.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   type Module =

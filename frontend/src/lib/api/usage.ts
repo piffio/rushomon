@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { UsageResponse } from "$lib/types/api";
+import type { UsageResponse } from "#lib/types/api.ts";
 
 export const usageApi = {
   /**

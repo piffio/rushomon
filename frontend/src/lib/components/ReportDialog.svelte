@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
 
   interface Props {
     linkId: string;

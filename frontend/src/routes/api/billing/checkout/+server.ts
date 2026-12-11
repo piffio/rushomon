@@ -1,6 +1,6 @@
 import { error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
-import { PUBLIC_VITE_API_BASE_URL } from "$env/static/public";
+import { PUBLIC_VITE_API_BASE_URL } from "$app/env/public";
 
 // Plan mapping from human-readable keys to UUIDs
 // These map to the plan keys configured in the worker

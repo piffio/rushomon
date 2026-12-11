@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { authApi } from "$lib/api/auth";
-  import type { BillingStatus, ProductPrice } from "$lib/api/billing";
-  import { billingApi } from "$lib/api/billing";
-  import { apiClient } from "$lib/api/client";
-  import Footer from "$lib/components/Footer.svelte";
-  import Header from "$lib/components/Header.svelte";
-  import PricingCard from "$lib/components/PricingCard.svelte";
-  import SEO from "$lib/components/SEO.svelte";
-  import type { User } from "$lib/types/api";
+  import { authApi } from "#lib/api/auth.ts";
+  import type { BillingStatus, ProductPrice } from "#lib/api/billing.ts";
+  import { billingApi } from "#lib/api/billing.ts";
+  import { apiClient } from "#lib/api/client.ts";
+  import Footer from "#lib/components/Footer.svelte";
+  import Header from "#lib/components/Header.svelte";
+  import PricingCard from "#lib/components/PricingCard.svelte";
+  import SEO from "#lib/components/SEO.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
   import { createPricingTiers } from "../../config/pricing";
   import type { PageData } from "./$types";

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Link, TagWithCount } from "$lib/types/api";
+  import type { Link, TagWithCount } from "#lib/types/api.ts";
   import LinkCard from "./LinkCard.svelte";
 
   const {

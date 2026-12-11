@@ -6,7 +6,7 @@ import type {
   OrgSettings,
   OrgWithRole,
   UsageResponse
-} from "$lib/types/api";
+} from "#lib/types/api.ts";
 import { apiClient } from "./client";
 
 export const orgsApi = {

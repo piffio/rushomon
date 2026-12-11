@@ -1,5 +1,5 @@
-import type { BillingStatus, ProductPrice } from "$lib/api/billing";
-import type { User } from "$lib/types/api";
+import type { BillingStatus, ProductPrice } from "#lib/api/billing.ts";
+import type { User } from "#lib/types/api.ts";
 
 export interface PricingTier {
   tier: string;

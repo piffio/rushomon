@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { adminApi } from "$lib/api/admin";
-  import Pagination from "$lib/components/Pagination.svelte";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { adminApi } from "#lib/api/admin.ts";
+  import Pagination from "#lib/components/Pagination.svelte";
   import type {
     BillingAccountDetails,
     BillingAccountMember,
     BillingAccountWithStats
-  } from "$lib/types/api";
+  } from "#lib/types/api.ts";
   import { onMount } from "svelte";
 
   let accounts = $state<BillingAccountWithStats[]>([]);

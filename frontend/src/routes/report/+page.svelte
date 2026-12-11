@@ -1,11 +1,11 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { backdropClose } from "$lib/actions/backdropClose";
-  import { authApi } from "$lib/api/auth";
-  import { apiClient } from "$lib/api/client";
-  import LoadingButton from "$lib/components/LoadingButton.svelte";
-  import SEO from "$lib/components/SEO.svelte";
-  import type { User } from "$lib/types/api";
+  import { backdropClose } from "#lib/actions/backdropClose.ts";
+  import { authApi } from "#lib/api/auth.ts";
+  import { apiClient } from "#lib/api/client.ts";
+  import LoadingButton from "#lib/components/LoadingButton.svelte";
+  import SEO from "#lib/components/SEO.svelte";
+  import type { User } from "#lib/types/api.ts";
   import { onMount } from "svelte";
   import type { PageData } from "./$types";
 

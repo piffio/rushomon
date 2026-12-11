@@ -1,5 +1,5 @@
 import type { PageLoad } from "./$types";
-import type { User } from "$lib/types/api";
+import type { User } from "#lib/types/api.ts";
 
 export const prerender = true;
 export const ssr = true;

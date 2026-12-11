@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { orgsApi } from "$lib/api/orgs";
-  import type { InviteInfo } from "$lib/types/api";
+  import { orgsApi } from "#lib/api/orgs.ts";
+  import type { InviteInfo } from "#lib/types/api.ts";
   import type { PageData } from "./$types";
 
   const { data }: { data: PageData } = $props();

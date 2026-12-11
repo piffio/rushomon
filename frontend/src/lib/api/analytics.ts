@@ -1,5 +1,5 @@
 import { apiClient } from "./client";
-import type { OrgAnalyticsResponse } from "$lib/types/api";
+import type { OrgAnalyticsResponse } from "#lib/types/api.ts";
 
 export const analyticsApi = {
   /**
