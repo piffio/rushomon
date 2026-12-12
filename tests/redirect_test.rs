@@ -813,8 +813,14 @@ async fn test_mailto_redirect_serves_interstitial() {
     );
 
     let body = response.text().await.unwrap();
-    assert!(body.contains("window.location.href"));
-    assert!(body.contains("http-equiv=\"refresh\""));
+    assert!(body.contains("setTimeout(function () {"));
+    assert!(body.contains("}, 3000);"));
+    assert_eq!(body.matches("window.location.href").count(), 1);
+    assert!(body.contains("content=\"4;url="));
+    assert!(!body.contains("content=\"0;url="));
+    assert!(body.contains("<noscript>"));
+    assert!(body.contains("Open Email App"));
+    assert!(body.contains("Your email app will open in a few seconds"));
     assert!(
         body.contains("hello@example.com"),
         "Interstitial must show the recipient address"

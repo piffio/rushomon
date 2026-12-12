@@ -375,10 +375,11 @@ const INTERSTITIAL_TEMPLATE: &str = include_str!("mailto_interstitial.html");
 /// Render the HTML interstitial that opens the visitor's mail client for a
 /// `mailto:` destination.
 ///
-/// Immediately navigates via JS, with a `meta refresh` fallback for no-JS
-/// clients. The page also shows a read-only preview card (To/Cc/Bcc/Subject/Body
-/// as plain label:value rows, not input-styled boxes, so it doesn't read as an
-/// editable form) plus a single "Open Email App" button — both so the visitor
+/// Navigates via JS after a short delay, with a delayed `meta refresh` fallback
+/// inside `noscript` for no-JS clients. The page also shows a read-only preview
+/// card (To/Cc/Bcc/Subject/Body as plain label:value rows, not input-styled
+/// boxes, so it doesn't read as an editable form) plus a single "Open Email
+/// App" button — both so the visitor
 /// can see where they're being sent before their mail client opens, and so
 /// there's an unambiguous action to take if it doesn't open automatically.
 ///
@@ -630,8 +631,14 @@ mod tests {
         let html = render_mailto_interstitial(&parse("mailto:user@example.com?subject=Hi"));
         // Substring checks stay tolerant of template whitespace (the .html is
         // Prettier-formatted, so exact spacing around tokens can change).
-        assert!(html.contains("window.location.href"));
-        assert!(html.contains("http-equiv=\"refresh\""));
+        assert!(html.contains("setTimeout(function () {"));
+        assert!(html.contains("}, 3000);"));
+        assert_eq!(html.matches("window.location.href").count(), 1);
+        assert!(html.contains("content=\"4;url="));
+        assert!(!html.contains("content=\"0;url="));
+        assert!(html.contains("<noscript>"));
+        assert!(html.contains("Open Email App"));
+        assert!(html.contains("Your email app will open in a few seconds"));
         assert!(html.contains("user@example.com"));
     }
 

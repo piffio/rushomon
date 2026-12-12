@@ -4,8 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta http-equiv="refresh" content="0;url=<!--HREF-->" />
-    <title>Opening your email app…</title>
+    <noscript>
+      <meta http-equiv="refresh" content="4;url=<!--HREF-->" />
+    </noscript>
+    <title>Opening your email app shortly…</title>
     <style>
       body {
         margin: 0;
@@ -108,9 +110,10 @@
           d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
         />
       </svg>
-      <h1>Opening your email app…</h1>
+      <h1>Opening your email app shortly…</h1>
       <p class="hint">
-        If it doesn't open automatically, use the button below.
+        Your email app will open in a few seconds. Review the recipients and
+        message below first, or use the button to open it now.
       </p>
       <div class="preview">
         <!--ROWS-->
@@ -118,7 +121,9 @@
       <a class="button" href="<!--HREF-->">Open Email App</a>
     </div>
     <script>
-      window.location.href = "<!--JS-->";
+      setTimeout(function () {
+        window.location.href = "<!--JS-->";
+      }, 3000);
     </script>
   </body>
 </html>
