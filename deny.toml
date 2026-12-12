@@ -1,0 +1,6 @@
+[advisories]
+unmaintained = "all"
+
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is required directly to use jwt-compact 0.8's chrono-based public API and is also an unavoidable non-optional dependency of worker 0.x. This is an unmaintained-crate notice, not a known vulnerability. Upstream workers-rs migration to jiff is tracked in cloudflare/workers-rs#1149.", expiry = "2027-03-31" },
+]
