@@ -7,6 +7,7 @@
 //! module owns all mailto-specific parsing, validation, and rendering so the
 //! logic stays in one place.
 
+use std::collections::HashSet;
 use url::Url;
 
 /// Structural validation of a parsed `mailto:` URL (RFC 6068).
@@ -15,10 +16,11 @@ use url::Url;
 /// blank-recipient compose window (some workflows want this) — but any address
 /// that is provided (in the path or a `to`/`cc`/`bcc` param) must be
 /// well-formed. Query params are restricted to an allowlist of `subject`,
-/// `body`, `cc`, and `bcc`; this closes off RFC 6068's arbitrary header fields
-/// (e.g. `in-reply-to`, `reply-to`), which mail clients mostly ignore but which
-/// could otherwise be used to smuggle surprising headers. Only a completely
-/// empty `mailto:` (no recipient and no headers) is rejected.
+/// `body`, `to`, `cc`, and `bcc`; this closes off RFC 6068's arbitrary header
+/// fields (e.g. `in-reply-to`, `reply-to`), which mail clients mostly ignore
+/// but which could otherwise be used to smuggle surprising headers. Fields
+/// that may occur only once are rejected when duplicated. A destination with
+/// no recipient and no non-empty subject/body is rejected.
 ///
 /// # Errors
 ///
@@ -27,63 +29,105 @@ pub fn validate_mailto(url: &Url) -> Result<(), String> {
     // For the mailto scheme, the (comma-separated) address list lives in the path.
     let path = decoded_path(url);
     let path = path.trim();
-
-    // The recipient is optional (`mailto:?subject=…` is valid — it opens a
-    // blank-recipient compose window), but any address that IS provided must
-    // be well-formed.
-    if !path.is_empty() {
+    let mut has_content = if path.is_empty() {
+        false
+    } else {
         validate_address_list(path)?;
-    }
+        true
+    };
 
-    for (key, value) in url.query_pairs() {
-        match key.to_ascii_lowercase().as_str() {
-            "subject" | "body" => {}
+    let mut seen_headers = HashSet::new();
+    for (key, value) in mailto_query_pairs(url) {
+        let key_lower = key.to_ascii_lowercase();
+        if !seen_headers.insert(key_lower.clone()) {
+            return Err(format!(
+                "Duplicate mailto parameter '{key_lower}'. Each parameter may appear at most once"
+            ));
+        }
+
+        match key_lower.as_str() {
+            "subject" | "body" => {
+                if !value.trim().is_empty() {
+                    has_content = true;
+                }
+            }
             "to" | "cc" | "bcc" => {
                 validate_address_list(&value)?;
+                has_content = true;
             }
             other => {
                 return Err(format!(
-                    "Unsupported mailto parameter '{other}'. Only subject, body, cc, and bcc are allowed"
+                    "Unsupported mailto parameter '{other}'. Only subject, body, to, cc, and bcc are allowed"
                 ));
             }
         }
     }
 
-    // Still reject a bare `mailto:` with nothing at all — a destination with no
-    // recipient and no headers is almost certainly a mistake.
-    if path.is_empty() && url.query().unwrap_or("").is_empty() {
+    // Reject a bare `mailto:` as well as forms whose only headers are empty —
+    // a destination with no recipient and no meaningful content is almost
+    // certainly a mistake.
+    if !has_content {
         return Err("mailto link must include a recipient, subject, or body".to_string());
     }
 
     Ok(())
 }
 
+/// Decode one percent-encoded mailto component. Unlike form-url-encoded query
+/// parsing, RFC 6068 treats `+` as an ordinary character rather than a space.
+fn decode_component(raw: &str) -> String {
+    urlencoding::decode(raw).map_or_else(|_| raw.to_string(), std::borrow::Cow::into_owned)
+}
+
 /// The percent-decoded path of a `mailto:` URL. `Url::path()` returns the raw
 /// (still-encoded) form for non-special schemes, so an address like
 /// `test%40example.com` (RFC 6068 permits encoding `@`) must be decoded before
-/// validation, display, or domain extraction. Query values don't need this —
-/// `Url::query_pairs()` decodes them already.
+/// validation, display, or domain extraction.
 fn decoded_path(url: &Url) -> String {
-    let path = url.path();
-    urlencoding::decode(path).map_or_else(|_| path.to_string(), std::borrow::Cow::into_owned)
+    decode_component(url.path())
+}
+
+/// Percent-decoded mailto query pairs in their original order.
+///
+/// `Url::query_pairs()` uses form-url-encoded semantics and converts `+` to a
+/// space. RFC 6068 uses ordinary percent-encoding instead, so mailto queries
+/// must be split manually to preserve a literal plus sign. Keys are decoded as
+/// well so `%73ubject` is recognized as `subject`.
+pub(crate) fn mailto_query_pairs(url: &Url) -> Vec<(String, String)> {
+    url.query().map_or_else(Vec::new, |query| {
+        query
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (decode_component(key), decode_component(value))
+            })
+            .collect()
+    })
+}
+
+/// Split a comma-separated address list, trimming whitespace and omitting
+/// empty entries.
+fn split_address_list(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|addr| !addr.is_empty())
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// Validate a comma-separated list of email addresses. Empty entries are
 /// skipped; the list as a whole must contain at least one address.
 fn validate_address_list(list: &str) -> Result<(), String> {
-    let mut any = false;
-    for addr in list.split(',') {
-        let addr = addr.trim();
-        if addr.is_empty() {
-            continue;
-        }
-        any = true;
-        if !is_plausible_email(addr) {
+    let addresses = split_address_list(list);
+    if addresses.is_empty() {
+        return Err("mailto link recipient list is empty".to_string());
+    }
+
+    for addr in addresses {
+        if !is_plausible_email(&addr) {
             return Err(format!("Invalid email address in mailto link: '{addr}'"));
         }
-    }
-    if !any {
-        return Err("mailto link recipient list is empty".to_string());
     }
     Ok(())
 }
@@ -108,61 +152,92 @@ fn is_plausible_email(addr: &str) -> bool {
     domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
 }
 
-/// Extract the domain of the first recipient of a `mailto:` URL, lowercased.
+/// Recipients encoded in the mailto path.
+fn path_recipients(url: &Url) -> Vec<String> {
+    split_address_list(decoded_path(url).trim())
+}
+
+/// Recipients from one query field, matched case-insensitively.
+fn query_recipients(url: &Url, key: &str) -> Vec<String> {
+    mailto_query_pairs(url)
+        .iter()
+        .filter(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+        .flat_map(|(_, value)| split_address_list(value))
+        .collect()
+}
+
+/// Recipients shown in the mail client's To field: the RFC 6068 path recipient
+/// list plus recipients supplied through the `to` query field.
+fn to_recipients(url: &Url) -> Vec<String> {
+    path_recipients(url)
+        .into_iter()
+        .chain(query_recipients(url, "to"))
+        .collect()
+}
+
+fn cc_recipients(url: &Url) -> Vec<String> {
+    query_recipients(url, "cc")
+}
+
+fn bcc_recipients(url: &Url) -> Vec<String> {
+    query_recipients(url, "bcc")
+}
+
+/// Unique lowercased domains of every mail recipient in To/Cc/Bcc order.
 ///
 /// Used for domain-based blacklist matching. `Url::host_str()` is `None` for
-/// mailto (the address lives in the path), so callers need this instead.
+/// mailto (addresses live in the path/query), so callers need this instead.
+#[must_use]
+pub fn recipient_domains(url: &Url) -> Vec<String> {
+    let mut domains: Vec<String> = Vec::new();
+    let recipients = to_recipients(url)
+        .into_iter()
+        .chain(cc_recipients(url))
+        .chain(bcc_recipients(url));
+
+    for recipient in recipients {
+        if let Some((_, domain)) = recipient.split_once('@') {
+            let domain = domain.trim().to_ascii_lowercase();
+            if !domain.is_empty() && !domains.contains(&domain) {
+                domains.push(domain);
+            }
+        }
+    }
+    domains
+}
+
+/// Extract the first recipient domain of a `mailto:` URL, lowercased.
+///
+/// This is the single-domain representation used when a caller must store one
+/// domain value. Runtime blacklist enforcement uses [`recipient_domains`] so
+/// later recipients cannot bypass a rule.
 #[must_use]
 pub fn primary_domain(url: &Url) -> Option<String> {
-    first_recipient(url)
-        .and_then(|addr| {
-            addr.split_once('@')
-                .map(|(_, domain)| domain.to_ascii_lowercase())
-        })
-        .filter(|domain| !domain.is_empty())
+    recipient_domains(url).into_iter().next()
 }
 
-/// The first recipient address of a `mailto:` URL (path first, then `to=`).
-fn first_recipient(url: &Url) -> Option<String> {
-    let path = decoded_path(url);
-    let path = path.trim();
-    if !path.is_empty() {
-        return path.split(',').next().map(|s| s.trim().to_string());
-    }
-    url.query_pairs()
-        .find(|(k, _)| k.eq_ignore_ascii_case("to"))
-        .and_then(|(_, v)| v.split(',').next().map(|s| s.trim().to_string()))
-}
-
-/// Tidy a raw comma-separated address list for display: trim each entry,
-/// drop empties, join with ", ".
-fn normalize_display_list(raw: &str) -> String {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// A human-readable recipient list for display on the interstitial.
-fn recipients_display(url: &Url) -> String {
-    let path = decoded_path(url);
-    let path = path.trim();
-    let raw = if path.is_empty() {
-        get_query_value(url, "to").unwrap_or_default()
+/// Format a recipient list for display, omitting an empty row altogether.
+fn display_list(addresses: &[String]) -> Option<String> {
+    if addresses.is_empty() {
+        None
     } else {
-        path.to_string()
-    };
-    normalize_display_list(&raw)
+        Some(addresses.join(", "))
+    }
+}
+
+/// A human-readable To recipient list for display on the interstitial.
+fn recipients_display(url: &Url) -> Option<String> {
+    display_list(&to_recipients(url))
 }
 
 /// The first non-empty value of a query param, matched case-insensitively.
-/// `query_pairs()` percent-decodes values, so callers don't need to.
+/// Query parsing preserves a literal `+` as required by RFC 6068.
 fn get_query_value(url: &Url, key: &str) -> Option<String> {
-    url.query_pairs()
-        .find(|(k, _)| k.eq_ignore_ascii_case(key))
-        .map(|(_, v)| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+    mailto_query_pairs(url)
+        .into_iter()
+        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 /// Render one `<div class="row">` for the preview card, or an empty string
@@ -219,15 +294,9 @@ pub fn render_mailto_interstitial(url: &Url) -> String {
 
     // Field order mirrors the compose form: To, Cc/Bcc, Subject, Body.
     let mut rows = String::new();
-    rows.push_str(&preview_row("To", Some(recipients_display(url))));
-    rows.push_str(&preview_row(
-        "Cc",
-        get_query_value(url, "cc").map(|v| normalize_display_list(&v)),
-    ));
-    rows.push_str(&preview_row(
-        "Bcc",
-        get_query_value(url, "bcc").map(|v| normalize_display_list(&v)),
-    ));
+    rows.push_str(&preview_row("To", recipients_display(url)));
+    rows.push_str(&preview_row("Cc", display_list(&cc_recipients(url))));
+    rows.push_str(&preview_row("Bcc", display_list(&bcc_recipients(url))));
     rows.push_str(&preview_row("Subject", get_query_value(url, "subject")));
     rows.push_str(&preview_row_multiline("Body", get_query_value(url, "body")));
 
@@ -356,6 +425,92 @@ mod tests {
     #[test]
     fn rejects_bad_cc_bcc() {
         assert!(validate_mailto(&parse("mailto:a@b.com?cc=garbage")).is_err());
+    }
+
+    #[test]
+    fn merges_path_and_to_recipients() {
+        let u = parse("mailto:path@example.com?to=query@example.com");
+        assert_eq!(
+            to_recipients(&u),
+            vec![
+                "path@example.com".to_string(),
+                "query@example.com".to_string()
+            ]
+        );
+
+        let html = render_mailto_interstitial(&u);
+        assert!(html.contains("path@example.com, query@example.com"));
+    }
+
+    #[test]
+    fn recipient_domains_cover_all_recipient_fields() {
+        let u = parse(
+            "mailto:a@path.example,b%40encoded.example?to=c@to.example&cc=d@cc.example&bcc=e@bcc.example",
+        );
+        assert_eq!(
+            recipient_domains(&u),
+            vec![
+                "path.example".to_string(),
+                "encoded.example".to_string(),
+                "to.example".to_string(),
+                "cc.example".to_string(),
+                "bcc.example".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_singleton_headers() {
+        assert!(validate_mailto(&parse("mailto:a@example.com?subject=Hi&subject=Again")).is_err());
+        assert!(validate_mailto(&parse("mailto:a@example.com?subject=Hi&SUBJECT=Again")).is_err());
+        assert!(
+            validate_mailto(&parse("mailto:a@example.com?%73ubject=Hi&subject=Again")).is_err()
+        );
+        assert!(
+            validate_mailto(&parse(
+                "mailto:a@example.com?to=b@example.com&to=c@example.com"
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_mailto(&parse(
+                "mailto:a@example.com?cc=b@example.com&cc=c@example.com"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn literal_plus_is_not_decoded_as_space() {
+        let u = parse("mailto:a@example.com?subject=C++%20tips&body=one+two%20three");
+        assert!(validate_mailto(&u).is_ok());
+        assert_eq!(get_query_value(&u, "subject").as_deref(), Some("C++ tips"));
+        assert_eq!(
+            get_query_value(&u, "body").as_deref(),
+            Some("one+two three")
+        );
+    }
+
+    #[test]
+    fn percent_encoded_parameter_names_are_recognized() {
+        let u = parse("mailto:a@example.com?%73ubject=Hello");
+        assert!(validate_mailto(&u).is_ok());
+        assert_eq!(get_query_value(&u, "subject").as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn rejects_empty_header_only_content() {
+        assert!(validate_mailto(&parse("mailto:?")).is_err());
+        assert!(validate_mailto(&parse("mailto:?subject=")).is_err());
+        assert!(validate_mailto(&parse("mailto:?body=%20")).is_err());
+    }
+
+    #[test]
+    fn interstitial_omits_blank_to_row() {
+        let html = render_mailto_interstitial(&parse("mailto:?subject=Hi"));
+        assert!(!html.contains(">To<"));
+        assert!(html.contains(">Subject<"));
+        assert!(html.contains("Hi"));
     }
 
     #[test]

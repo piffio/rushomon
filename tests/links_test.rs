@@ -607,3 +607,28 @@ async fn test_create_mailto_link_rejects_empty() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn test_create_mailto_link_rejects_duplicate_headers() {
+    let client = authenticated_client();
+
+    // RFC 6068 fields that may occur only once are rejected even when the
+    // duplicate differs only by header-name case or percent-encoding.
+    for destination_url in [
+        "mailto:a@example.com?subject=Hi&SUBJECT=Again",
+        "mailto:a@example.com?%73ubject=Hi&subject=Again",
+        "mailto:a@example.com?to=b@example.com&to=c@example.com",
+    ] {
+        let response = client
+            .post(format!("{}/api/links", BASE_URL))
+            .json(&json!({
+                "destination_url": destination_url,
+                "redirect_type": "301"
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}

@@ -847,3 +847,24 @@ async fn test_mailto_redirect_increments_click_count() {
     let fetched: serde_json::Value = get_response.json().await.unwrap();
     assert_eq!(fetched["click_count"], 1);
 }
+
+#[tokio::test]
+async fn test_mailto_interstitial_displays_path_and_to_recipients() {
+    let short_code =
+        create_link_and_get_code("mailto:path@example.com?to=query@example.com&subject=Hello")
+            .await;
+    let client = test_client();
+
+    let response = client
+        .get(format!("{}/{}", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.unwrap();
+    assert!(
+        body.contains("path@example.com, query@example.com"),
+        "Interstitial must display the complete To recipient list"
+    );
+}
