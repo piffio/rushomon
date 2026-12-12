@@ -2,7 +2,7 @@ use crate::auth::authenticate_request;
 use crate::services::ApiKeyService;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext};
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateApiKeyRequest {
@@ -27,9 +27,9 @@ pub struct CreateApiKeyResponse {
     /// The raw token - show this ONLY ONCE to the user
     #[schema(example = "ro_pat_abc123def456ghi789jkl012mno345pq")]
     pub raw_token: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
-    #[schema(example = 1612137600)]
+    #[schema(example = 1_612_137_600)]
     pub expires_at: Option<i64>,
     /// The org IDs this key is authorized to act on behalf of.
     pub org_ids: Vec<String>,
@@ -206,7 +206,7 @@ pub async fn handle_update_api_key_orgs(
     let key_id = ctx
         .param("id")
         .ok_or_else(|| Error::RustError("Missing ID".to_string()))?
-        .to_string();
+        .clone();
 
     let body: UpdateApiKeyOrgsRequest = match req.json().await {
         Ok(b) => b,

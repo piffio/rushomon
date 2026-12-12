@@ -6,19 +6,19 @@
 use crate::repositories::BillingRepository;
 use crate::utils::now_timestamp;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{console_error, console_log};
 
 pub struct SubscriptionService;
 
 impl SubscriptionService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// Downgrades all subscriptions whose pending-cancellation period has ended.
     /// For each expired subscription: sets billing account tier to "free" then
     /// marks the subscription as fully canceled.
-    /// Returns (success_count, error_count).
+    /// Returns (`success_count`, `error_count`).
     pub async fn downgrade_expired(&self, db: &D1Database) -> (usize, usize) {
         let now = now_timestamp();
         let repo = BillingRepository::new();
@@ -50,7 +50,7 @@ impl SubscriptionService {
                 .unwrap_or("");
             let current_period_end = sub
                 .get("current_period_end")
-                .and_then(|v| v.as_i64())
+                .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
 
             console_log!(
@@ -102,11 +102,11 @@ impl SubscriptionService {
         (success_count, error_count)
     }
 
-    /// Deletes processed_webhooks rows whose expires_at is in the past.
+    /// Deletes `processed_webhooks` rows whose `expires_at` is in the past.
     pub async fn cleanup_webhooks(&self, db: &D1Database) {
         let repo = BillingRepository::new();
         match repo.cleanup_expired_webhooks(db).await {
-            Ok(_) => {
+            Ok(()) => {
                 console_log!("[cron] Webhook cleanup complete");
             }
             Err(e) => {

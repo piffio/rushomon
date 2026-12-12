@@ -1,7 +1,7 @@
 /// Admin service - Business logic for administrative operations
 ///
 /// Handles admin-specific business rules and validation.
-/// Orchestrates UserRepository, ApiKeyRepository, BillingRepository.
+/// Orchestrates `UserRepository`, `ApiKeyRepository`, `BillingRepository`.
 use crate::repositories::{ApiKeyRepository, BillingRepository, UserRepository};
 use crate::utils::AppError;
 use worker::d1::D1Database;
@@ -10,7 +10,7 @@ use worker::d1::D1Database;
 pub struct AdminService;
 
 impl AdminService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -26,8 +26,8 @@ impl AdminService {
         let users = repo.list_with_billing_info(db, limit, offset).await?;
         let users_json: Vec<serde_json::Value> = users
             .into_iter()
-            .map(|u| serde_json::to_value(u).unwrap())
-            .collect();
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
         let total = repo.count(db).await?;
         Ok((users_json, total))
     }
@@ -40,14 +40,14 @@ impl AdminService {
     ) -> Result<serde_json::Value, AppError> {
         let repo = UserRepository::new();
         match repo.get_user_by_id(db, user_id).await? {
-            Some(user) => Ok(serde_json::to_value(user).unwrap()),
+            Some(user) => Ok(serde_json::to_value(user)?),
             None => Err(AppError::NotFound("User not found".to_string())),
         }
     }
 
     /// Update a user's role.
     ///
-    /// Returns Err(AppError::BadRequest) if trying to modify own role or demote last admin.
+    /// Returns `Err(AppError::BadRequest)` if trying to modify own role or demote last admin.
     pub async fn update_user_role(
         &self,
         db: &D1Database,
@@ -88,7 +88,7 @@ impl AdminService {
 
     /// Suspend a user.
     ///
-    /// Returns Err(AppError::BadRequest) if trying to suspend self or suspend last admin.
+    /// Returns `Err(AppError::BadRequest)` if trying to suspend self or suspend last admin.
     pub async fn suspend_user(
         &self,
         db: &D1Database,
@@ -142,7 +142,7 @@ impl AdminService {
 
     /// Delete a user and all associated data.
     ///
-    /// Returns Err(AppError::BadRequest) if trying to delete self or delete last admin in org.
+    /// Returns `Err(AppError::BadRequest)` if trying to delete self or delete last admin in org.
     pub async fn delete_user(
         &self,
         db: &D1Database,
@@ -200,8 +200,8 @@ impl AdminService {
             .await?;
         let keys_json: Vec<serde_json::Value> = keys
             .into_iter()
-            .map(|k| serde_json::to_value(k).unwrap())
-            .collect();
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
         Ok((keys_json, total))
     }
 
@@ -255,7 +255,7 @@ impl AdminService {
 
     /// Update a billing account's tier.
     ///
-    /// Returns Err(AppError::BadRequest) if tier is invalid.
+    /// Returns `Err(AppError::BadRequest)` if tier is invalid.
     pub async fn update_billing_account_tier(
         &self,
         db: &D1Database,

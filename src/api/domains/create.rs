@@ -9,10 +9,12 @@ use crate::services::OrgService;
 use crate::utils::env::get_fallback_domain;
 use crate::utils::{AppError, cf_saas};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 pub async fn handle_create_domain(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -21,7 +23,7 @@ async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -79,8 +81,7 @@ async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
                 .map_err(AppError::from)?;
             if current >= max {
                 return Err(AppError::Forbidden(format!(
-                    "Custom domain limit reached ({}/{}). Upgrade your plan to add more domains.",
-                    current, max
+                    "Custom domain limit reached ({current}/{max}). Upgrade your plan to add more domains."
                 )));
             }
         }
@@ -94,8 +95,7 @@ async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
         .map_err(AppError::from)?;
     if existing.is_some() {
         return Err(AppError::BadRequest(format!(
-            "'{}' is already registered as a custom domain.",
-            hostname
+            "'{hostname}' is already registered as a custom domain."
         )));
     }
 
@@ -110,8 +110,7 @@ async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
                 None
             } else {
                 return Err(AppError::Internal(format!(
-                    "Failed to register domain with Cloudflare: {}",
-                    e
+                    "Failed to register domain with Cloudflare: {e}"
                 )));
             }
         }

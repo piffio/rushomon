@@ -1,12 +1,12 @@
 /// Org member management handlers
 ///
-/// DELETE /api/orgs/{id}/members/{user_id}      - Remove a member
-/// PUT    /api/orgs/{id}/members/{user_id}/role  - Update a member's role
+/// DELETE /`api/orgs/{id}/members/{user_id`}      - Remove a member
+/// PUT    /`api/orgs/{id}/members/{user_id}/role`  - Update a member's role
 use crate::auth;
 use crate::services::{ApiKeyService, OrgService};
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     delete,
@@ -30,7 +30,7 @@ use worker::*;
 pub async fn handle_remove_member(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_remove_member(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_remove_member(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -39,11 +39,11 @@ async fn inner_remove_member(req: Request, ctx: RouteContext<()>) -> Result<Resp
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let target_user_id = ctx
         .param("user_id")
         .ok_or_else(|| AppError::BadRequest("Missing user_id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -93,7 +93,7 @@ async fn inner_remove_member(req: Request, ctx: RouteContext<()>) -> Result<Resp
 pub async fn handle_update_member_role(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_update_member_role(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update_member_role(
@@ -105,11 +105,11 @@ async fn inner_update_member_role(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let target_user_id = ctx
         .param("user_id")
         .ok_or_else(|| AppError::BadRequest("Missing user_id".to_string()))?
-        .to_string();
+        .clone();
 
     let body: serde_json::Value = req
         .json()

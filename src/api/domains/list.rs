@@ -5,10 +5,12 @@ use crate::repositories::CustomDomainRepository;
 use crate::services::OrgService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 pub async fn handle_list_domains(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -17,7 +19,7 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 

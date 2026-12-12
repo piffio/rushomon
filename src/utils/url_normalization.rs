@@ -3,8 +3,12 @@ use url::Url;
 /// Normalize a URL for blacklist comparison
 /// This function applies various normalization techniques to ensure that
 /// URLs that point to the same content are normalized to the same form
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn normalize_url_for_blacklist(input_url: &str) -> Result<String, String> {
-    let mut url = Url::parse(input_url).map_err(|e| format!("Failed to parse URL: {}", e))?;
+    let mut url = Url::parse(input_url).map_err(|e| format!("Failed to parse URL: {e}"))?;
 
     // 1. Convert scheme and host to lowercase (RFC 3986)
     let scheme = url.scheme().to_lowercase();
@@ -78,7 +82,7 @@ pub fn normalize_url_for_blacklist(input_url: &str) -> Result<String, String> {
                 if value.is_empty() {
                     key.to_string()
                 } else {
-                    format!("{}={}", key, value)
+                    format!("{key}={value}")
                 }
             })
             .collect::<Vec<_>>()
@@ -88,7 +92,7 @@ pub fn normalize_url_for_blacklist(input_url: &str) -> Result<String, String> {
     }
 
     // 7. Remove empty query (when query is just "?")
-    if url.query().is_some_and(|q| q.is_empty()) {
+    if url.query().is_some_and(str::is_empty) {
         url.set_query(None);
     }
 
@@ -96,6 +100,7 @@ pub fn normalize_url_for_blacklist(input_url: &str) -> Result<String, String> {
 }
 
 /// Check if two URLs are effectively the same after normalization
+#[must_use]
 pub fn are_urls_effectively_same(url1: &str, url2: &str) -> bool {
     match (
         normalize_url_for_blacklist(url1),

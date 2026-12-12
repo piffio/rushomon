@@ -2,7 +2,7 @@ use crate::auth;
 use crate::services::BillingService;
 use crate::utils::now_timestamp;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_error};
 
 // ─── POST /api/admin/billing-accounts/:id/reset ──────────────────────────────
 /// Resets a billing account to free tier with no active subscriptions.
@@ -35,7 +35,7 @@ pub async fn handle_admin_reset_billing_account(
     }
 
     let billing_account_id = match ctx.param("id") {
-        Some(id) => id.to_string(),
+        Some(id) => id.clone(),
         None => return Response::error("Missing billing account ID", 400),
     };
 

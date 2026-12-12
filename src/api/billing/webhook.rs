@@ -2,7 +2,7 @@ use crate::repositories::{BillingRepository, OrgRepository, ProductRepository};
 use crate::services::DomainService;
 use crate::utils::{now_timestamp, verify_polar_webhook_signature};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_error, console_log, console_warn};
 
 /// Resolves a billing account ID from webhook data.
 ///
@@ -35,7 +35,9 @@ async fn resolve_billing_account_id(
                 event_type,
                 customer_id
             );
-            Err(Response::error("Missing billing account ID", 400).unwrap())
+            Err(Response::builder()
+                .with_status(400)
+                .fixed(b"Missing billing account ID".to_vec()))
         }
         Err(e) => {
             console_error!(
@@ -43,7 +45,9 @@ async fn resolve_billing_account_id(
                 event_type,
                 e
             );
-            Err(Response::error("Service temporarily unavailable", 503).unwrap())
+            Err(Response::builder()
+                .with_status(503)
+                .fixed(b"Service temporarily unavailable".to_vec()))
         }
     }
 }
@@ -71,34 +75,24 @@ async fn resolve_billing_account_id(
 )]
 pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
     // ── 1. Verify signature ──────────────────────────────────────────────────
-    let webhook_secret = match ctx.env.secret("POLAR_WEBHOOK_SECRET") {
-        Ok(s) => s.to_string(),
-        Err(_) => {
-            console_error!("[webhook] POLAR_WEBHOOK_SECRET not configured");
-            return Response::error("Webhook not configured", 503);
-        }
+    let webhook_secret = if let Ok(s) = ctx.env.secret("POLAR_WEBHOOK_SECRET") {
+        s.to_string()
+    } else {
+        console_error!("[webhook] POLAR_WEBHOOK_SECRET not configured");
+        return Response::error("Webhook not configured", 503);
     };
 
-    let signature = match req.headers().get("webhook-signature")? {
-        Some(s) => s,
-        None => {
-            console_error!("[webhook] Missing webhook-signature header");
-            return Response::error("Missing signature", 401);
-        }
+    let Some(signature) = req.headers().get("webhook-signature")? else {
+        console_error!("[webhook] Missing webhook-signature header");
+        return Response::error("Missing signature", 401);
     };
-    let webhook_id = match req.headers().get("webhook-id")? {
-        Some(s) => s,
-        None => {
-            console_error!("[webhook] Missing webhook-id header");
-            return Response::error("Missing webhook-id header", 401);
-        }
+    let Some(webhook_id) = req.headers().get("webhook-id")? else {
+        console_error!("[webhook] Missing webhook-id header");
+        return Response::error("Missing webhook-id header", 401);
     };
-    let webhook_timestamp = match req.headers().get("webhook-timestamp")? {
-        Some(s) => s,
-        None => {
-            console_error!("[webhook] Missing webhook-timestamp header");
-            return Response::error("Missing webhook-timestamp header", 401);
-        }
+    let Some(webhook_timestamp) = req.headers().get("webhook-timestamp")? else {
+        console_error!("[webhook] Missing webhook-timestamp header");
+        return Response::error("Missing webhook-timestamp header", 401);
     };
 
     let body_bytes = match req.bytes().await {
@@ -136,12 +130,11 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
         }
     };
 
-    let event_type = match body["type"].as_str() {
-        Some(t) => t.to_string(),
-        None => {
-            console_error!("[webhook] Missing event type in payload");
-            return Response::error("Missing event type", 400);
-        }
+    let event_type = if let Some(t) = body["type"].as_str() {
+        t.to_string()
+    } else {
+        console_error!("[webhook] Missing event type in payload");
+        return Response::error("Missing event type", 400);
     };
     let data = &body["data"];
 
@@ -194,13 +187,11 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
             let current_period_start = data["current_period_start"]
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp())
-                .unwrap_or(0);
+                .map_or(0, |dt| dt.timestamp());
             let current_period_end = data["current_period_end"]
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp())
-                .unwrap_or(0);
+                .map_or(0, |dt| dt.timestamp());
             let cancel_at_period_end = data["cancel_at_period_end"].as_bool().unwrap_or(false);
             let ends_at = data["ends_at"]
                 .as_str()
@@ -276,8 +267,7 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
                 .await
                 .ok()
                 .flatten()
-                .map(|ba| ba.tier)
-                .unwrap_or_else(|| "free".to_string());
+                .map_or_else(|| "free".to_string(), |ba| ba.tier);
 
             if let Err(e) = billing_repo
                 .update_tier(&db, &billing_account_id, &plan)
@@ -340,13 +330,11 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
             let current_period_start = data["current_period_start"]
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp())
-                .unwrap_or(0);
+                .map_or(0, |dt| dt.timestamp());
             let current_period_end = data["current_period_end"]
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp())
-                .unwrap_or(0);
+                .map_or(0, |dt| dt.timestamp());
             let cancel_at_period_end = data["cancel_at_period_end"].as_bool().unwrap_or(false);
             let ends_at = data["ends_at"]
                 .as_str()
@@ -452,8 +440,7 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
                 .await
                 .ok()
                 .flatten()
-                .map(|ba| ba.tier)
-                .unwrap_or_else(|| "free".to_string());
+                .map_or_else(|| "free".to_string(), |ba| ba.tier);
 
             if status == "active"
                 && let Err(e) = billing_repo
@@ -516,8 +503,7 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
             let current_period_end = data["current_period_end"]
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp())
-                .unwrap_or(0);
+                .map_or(0, |dt| dt.timestamp());
             let status = data["status"].as_str().unwrap_or("canceled");
             let is_immediate_cancellation = status == "canceled" || !cancel_at_period_end;
 
@@ -552,8 +538,7 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
                     .await
                     .ok()
                     .flatten()
-                    .map(|ba| ba.tier)
-                    .unwrap_or_else(|| "free".to_string());
+                    .map_or_else(|| "free".to_string(), |ba| ba.tier);
 
                 if let Err(e) = billing_repo
                     .update_tier(&db, &billing_account_id, "free")
@@ -591,7 +576,7 @@ pub async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<R
 
     // ── 5. Mark as processed (idempotency) ───────────────────────────────────
     if let Err(e) = billing_repo
-        .mark_webhook_processed(&db, "polar", &webhook_id, &event_type, 2592000)
+        .mark_webhook_processed(&db, "polar", &webhook_id, &event_type, 2_592_000)
         .await
     {
         console_error!("[webhook] Failed to mark webhook as processed: {}", e);

@@ -1,7 +1,7 @@
 /// Org service - Business logic for organization operations
 ///
 /// Handles org limit enforcement and member limit checks.
-/// Orchestrates BillingRepository and OrgRepository.
+/// Orchestrates `BillingRepository` and `OrgRepository`.
 use crate::models::{OrgMember, Organization, Tier};
 use crate::repositories::{BillingRepository, LinkRepository, OrgRepository};
 use crate::utils::AppError;
@@ -21,7 +21,7 @@ pub struct OrgSettings {
 pub struct OrgService;
 
 impl OrgService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -30,8 +30,8 @@ impl OrgService {
     /// Uses the highest-tier BA the user owns (not the `users.org_id` pivot) so that a
     /// user who received a BA transfer sees the correct limits immediately.
     ///
-    /// Returns Err(AppError::Forbidden) if the org limit for their tier has been reached.
-    /// Returns Err(AppError::Internal) if no billing account is found.
+    /// Returns `Err(AppError::Forbidden)` if the org limit for their tier has been reached.
+    /// Returns `Err(AppError::Internal)` if no billing account is found.
     pub async fn check_org_limit(&self, db: &D1Database, user_id: &str) -> Result<(), AppError> {
         let billing_repo = BillingRepository::new();
         let billing_account = billing_repo
@@ -46,8 +46,7 @@ impl OrgService {
             let orgs_in_billing_account = billing_repo.count_orgs(db, &billing_account.id).await?;
             if orgs_in_billing_account >= max_orgs {
                 return Err(AppError::Forbidden(format!(
-                    "Organization limit reached ({}/{}). Upgrade your plan to create more organizations.",
-                    orgs_in_billing_account, max_orgs
+                    "Organization limit reached ({orgs_in_billing_account}/{max_orgs}). Upgrade your plan to create more organizations."
                 )));
             }
         }
@@ -57,7 +56,7 @@ impl OrgService {
 
     /// Check whether an org has capacity for a new member (considering pending invitations).
     ///
-    /// Returns Err(AppError::Forbidden) if the member limit for the org's tier has been reached.
+    /// Returns `Err(AppError::Forbidden)` if the member limit for the org's tier has been reached.
     pub async fn check_member_limit(&self, db: &D1Database, org_id: &str) -> Result<(), AppError> {
         let repo = OrgRepository::new();
         let billing_repo = BillingRepository::new();
@@ -110,7 +109,7 @@ impl OrgService {
 
     /// List all organizations a user belongs to, enriched with billing tier.
     ///
-    /// Returns a JSON-serializable list of org summaries including tier, role, and joined_at.
+    /// Returns a JSON-serializable list of org summaries including tier, role, and `joined_at`.
     pub async fn list_user_orgs_with_tier(
         &self,
         db: &D1Database,
@@ -348,7 +347,7 @@ impl OrgService {
     }
 
     /// Update org settings with owner/admin checks. Fields left as None are
-    /// unchanged. Enabling forward_query_params additionally requires Pro+.
+    /// unchanged. Enabling `forward_query_params` additionally requires Pro+.
     pub async fn update_org_settings(
         &self,
         db: &D1Database,
@@ -586,8 +585,7 @@ impl OrgService {
                     let target_available = max_links - target_current_usage;
                     if source_link_count > target_available {
                         return Err(AppError::BadRequest(format!(
-                            "Target billing account has insufficient capacity. Available slots: {}, Required: {}",
-                            target_available, source_link_count
+                            "Target billing account has insufficient capacity. Available slots: {target_available}, Required: {source_link_count}"
                         )));
                     }
 

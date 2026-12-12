@@ -1,6 +1,7 @@
 use crate::services::LinkService;
+use std::fmt::Write as _;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 /// Escape a single CSV field: wraps in double-quotes if the value contains
 /// a comma, double-quote, or newline; doubles any embedded double-quotes.
@@ -30,7 +31,7 @@ pub fn csv_escape(value: &str) -> String {
 pub async fn handle_export_links(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_export_links(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_export_links(
@@ -52,14 +53,15 @@ async fn inner_export_links(
     for link in &links {
         let title = link.title.as_deref().unwrap_or("");
         let tags_str = link.tags.join("|");
-        let created_at = chrono::DateTime::from_timestamp(link.created_at, 0)
-            .map(|dt: chrono::DateTime<chrono::Utc>| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-            .unwrap_or_default();
+        let created_at = chrono::DateTime::from_timestamp(link.created_at, 0).map_or_default(
+            |dt: chrono::DateTime<chrono::Utc>| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        );
         let expires_at = link
             .expires_at
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-            .map(|dt: chrono::DateTime<chrono::Utc>| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-            .unwrap_or_default();
+            .map_or_default(|dt: chrono::DateTime<chrono::Utc>| {
+                dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            });
         let utm_source = link
             .utm_params
             .as_ref()
@@ -92,11 +94,11 @@ async fn inner_export_links(
             .unwrap_or("");
         let forward_query = link
             .forward_query_params
-            .map(|v| if v { "true" } else { "false" })
-            .unwrap_or("");
+            .map_or("", |v| if v { "true" } else { "false" });
 
-        csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+        let _ = writeln!(
+            csv,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&link.short_code),
             csv_escape(&link.destination_url),
             csv_escape(title),
@@ -112,18 +114,18 @@ async fn inner_export_links(
             csv_escape(utm_content),
             csv_escape(utm_ref),
             forward_query,
-        ));
+        );
     }
 
     let date_str = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let filename = format!("rushomon-links-{}.csv", date_str);
+    let filename = format!("rushomon-links-{date_str}.csv");
     let mut response = Response::ok(csv)?;
     response
         .headers_mut()
         .set("Content-Type", "text/csv; charset=utf-8")?;
     response.headers_mut().set(
         "Content-Disposition",
-        &format!("attachment; filename=\"{}\"", filename),
+        &format!("attachment; filename=\"{filename}\""),
     )?;
     Ok(response)
 }

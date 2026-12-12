@@ -1,7 +1,7 @@
 /// Auth Service
 ///
 /// Business logic for session management and user authentication.
-/// Sessions are stored in KV via auth::session; user records are in D1 via UserRepository.
+/// Sessions are stored in KV via `auth::session`; user records are in D1 via `UserRepository`.
 use crate::models::user::User;
 use crate::repositories::UserRepository;
 use worker::d1::D1Database;
@@ -12,7 +12,7 @@ pub struct AuthService {
 }
 
 impl AuthService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             user_repo: UserRepository::new(),
         }

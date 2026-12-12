@@ -1,6 +1,6 @@
 use crate::auth::providers::NormalizedUser;
 use serde::Deserialize;
-use worker::*;
+use worker::{Error, Fetch, Headers, Method, Request, RequestInit, Result, wasm_bindgen};
 
 #[derive(Debug, Deserialize)]
 pub struct GoogleTokenResponse {
@@ -16,6 +16,10 @@ pub struct GoogleUser {
 }
 
 /// Exchange authorization code for Google access token
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn exchange_code_for_token(
     code: &str,
     client_id: &str,
@@ -51,8 +55,7 @@ pub async fn exchange_code_for_token(
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
         return Err(Error::RustError(format!(
-            "Google token exchange failed: {}",
-            error_text
+            "Google token exchange failed: {error_text}"
         )));
     }
 
@@ -61,9 +64,13 @@ pub async fn exchange_code_for_token(
 }
 
 /// Fetch and normalize user profile from Google userinfo endpoint
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<NormalizedUser> {
     let headers = Headers::new();
-    headers.set("Authorization", &format!("Bearer {}", access_token))?;
+    headers.set("Authorization", &format!("Bearer {access_token}"))?;
     headers.set("Accept", "application/json")?;
 
     let mut init = RequestInit::new();
@@ -78,8 +85,7 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
         return Err(Error::RustError(format!(
-            "Google user fetch failed: {}",
-            error_text
+            "Google user fetch failed: {error_text}"
         )));
     }
 

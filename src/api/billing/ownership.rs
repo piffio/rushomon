@@ -9,11 +9,11 @@
 use crate::auth;
 use crate::services::ownership_transfer_service::{OwnershipTransferService, TransferError};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext, console_log};
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
-fn transfer_error_response(e: TransferError) -> worker::Result<Response> {
+fn transfer_error_response(e: &TransferError) -> worker::Result<Response> {
     Response::error(e.message().to_string(), e.status_code())
 }
 
@@ -42,17 +42,17 @@ fn transfer_error_response(e: TransferError) -> worker::Result<Response> {
     security(("Bearer" = []), ("session_cookie" = []))
 )]
 pub async fn handle_initiate_transfer(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let user_ctx = match auth::authenticate_request(&req, &ctx).await {
-        Ok(c) => c,
-        Err(e) => return Ok(e.into_response()),
-    };
-
     #[derive(serde::Deserialize)]
     struct Body {
         to_email: String,
         /// The billing account to transfer. Optional: if omitted, the user's own BA is looked up.
         billing_account_id: Option<String>,
     }
+
+    let user_ctx = match auth::authenticate_request(&req, &ctx).await {
+        Ok(c) => c,
+        Err(e) => return Ok(e.into_response()),
+    };
 
     let body: Body = match req.json().await {
         Ok(b) => b,
@@ -92,7 +92,7 @@ pub async fn handle_initiate_transfer(mut req: Request, ctx: RouteContext<()>) -
             "expires_at": action.expires_at,
             "to_email": action.to_email,
         })),
-        Err(e) => transfer_error_response(e),
+        Err(e) => transfer_error_response(&e),
     }
 }
 
@@ -137,7 +137,7 @@ pub async fn handle_cancel_transfer(req: Request, ctx: RouteContext<()>) -> Resu
             "success": true,
             "message": "Pending transfer cancelled.",
         })),
-        Err(e) => transfer_error_response(e),
+        Err(e) => transfer_error_response(&e),
     }
 }
 
@@ -190,7 +190,7 @@ pub async fn handle_get_transfer_info(req: Request, ctx: RouteContext<()>) -> Re
             "to_email": info.to_email,
             "expires_at": info.expires_at,
         })),
-        Err(e) => transfer_error_response(e),
+        Err(e) => transfer_error_response(&e),
     }
 }
 
@@ -226,12 +226,11 @@ pub async fn handle_accept_transfer(req: Request, ctx: RouteContext<()>) -> Resu
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
     // We need the acceptor's email to validate it against the transfer record.
-    let acceptor = match crate::repositories::UserRepository::new()
+    let Some(acceptor) = crate::repositories::UserRepository::new()
         .get_user_by_id(&db, &user_ctx.user_id)
         .await?
-    {
-        Some(u) => u,
-        None => return Response::error("User not found", 401),
+    else {
+        return Response::error("User not found", 401);
     };
 
     match OwnershipTransferService::new()
@@ -242,7 +241,7 @@ pub async fn handle_accept_transfer(req: Request, ctx: RouteContext<()>) -> Resu
             "success": true,
             "message": "Billing account ownership successfully transferred to your account.",
         })),
-        Err(e) => transfer_error_response(e),
+        Err(e) => transfer_error_response(&e),
     }
 }
 
@@ -275,6 +274,11 @@ pub async fn handle_admin_force_transfer(
     mut req: Request,
     ctx: RouteContext<()>,
 ) -> Result<Response> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        to_user_id: String,
+    }
+
     let user_ctx = match auth::authenticate_request(&req, &ctx).await {
         Ok(c) => c,
         Err(e) => return Ok(e.into_response()),
@@ -286,11 +290,6 @@ pub async fn handle_admin_force_transfer(
     let ba_id = ctx
         .param("id")
         .ok_or_else(|| Error::RustError("Missing billing account ID".to_string()))?;
-
-    #[derive(serde::Deserialize)]
-    struct Body {
-        to_user_id: String,
-    }
 
     let body: Body = match req.json().await {
         Ok(b) => b,
@@ -323,6 +322,6 @@ pub async fn handle_admin_force_transfer(
                 "message": "Billing account ownership has been transferred.",
             }))
         }
-        Err(e) => transfer_error_response(e),
+        Err(e) => transfer_error_response(&e),
     }
 }

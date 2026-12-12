@@ -4,7 +4,8 @@ use utoipa::ToSchema;
 
 /// Standard Google UTM parameters attached to a link.
 /// All fields are optional; only non-empty values are appended to the destination URL.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[allow(clippy::struct_field_names)]
 pub struct UtmParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "google")]
@@ -49,7 +50,7 @@ impl UtmParams {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub enum LinkStatus {
     #[serde(rename = "active")]
     Active,
@@ -60,11 +61,11 @@ pub enum LinkStatus {
 }
 
 impl LinkStatus {
-    pub fn as_str(&self) -> &str {
+    pub const fn as_str(&self) -> &str {
         match self {
-            LinkStatus::Active => "active",
-            LinkStatus::Disabled => "disabled",
-            LinkStatus::Blocked => "blocked",
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+            Self::Blocked => "blocked",
         }
     }
 }
@@ -83,11 +84,11 @@ pub struct Link {
     pub title: Option<String>,
     #[schema(example = "user-123")]
     pub created_by: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
-    #[schema(example = 1609459300)]
+    #[schema(example = 1_609_459_300)]
     pub updated_at: Option<i64>,
-    #[schema(example = 1640995200)]
+    #[schema(example = 1_640_995_200)]
     pub expires_at: Option<i64>,
     #[schema(example = "active")]
     pub status: LinkStatus,
@@ -154,7 +155,6 @@ impl<'de> Deserialize<'de> for Link {
         // Parse status string
         let status = match helper.status.as_str() {
             "active" => LinkStatus::Active,
-            "disabled" => LinkStatus::Disabled,
             "blocked" => LinkStatus::Blocked,
             _ => LinkStatus::Disabled, // Default to disabled for unknown values
         };
@@ -168,7 +168,7 @@ impl<'de> Deserialize<'de> for Link {
         // Parse forward_query_params: 1 = true, 0 = false, NULL = None
         let forward_query_params = helper.forward_query_params.map(|v| v != 0);
 
-        Ok(Link {
+        Ok(Self {
             id: helper.id,
             org_id: helper.org_id,
             short_code: helper.short_code,
@@ -238,7 +238,7 @@ pub struct CreateLinkRequest {
     pub short_code: Option<String>,
     #[schema(example = "My Awesome Link")]
     pub title: Option<String>,
-    #[schema(example = 1640995200)]
+    #[schema(example = 1_640_995_200)]
     pub expires_at: Option<i64>,
     #[schema(example = json!(["marketing", "social"]))]
     pub tags: Option<Vec<String>>,
@@ -273,7 +273,7 @@ pub struct UpdateLinkRequest {
     #[schema(example = "disabled")]
     pub status: Option<LinkStatus>,
     /// Expiration timestamp (Unix timestamp in seconds). Set to clear expiration.
-    #[schema(example = 1640995200)]
+    #[schema(example = 1_640_995_200)]
     pub expires_at: Option<i64>,
     /// Set to true to clear the expiration date
     #[schema(example = false)]

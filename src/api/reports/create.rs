@@ -6,7 +6,7 @@ use crate::auth;
 use crate::services::ReportService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     post,
@@ -25,14 +25,14 @@ use worker::*;
 pub async fn handle_report_link(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_report_link(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_report_link(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let link_id = body
         .get("link_id")
@@ -50,9 +50,9 @@ async fn inner_report_link(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     {
         Ok(user_ctx) => (
             Some(user_ctx.user_id),
-            reporter_email.map(|s| s.to_string()),
+            reporter_email.map(std::string::ToString::to_string),
         ),
-        Err(_) => (None, reporter_email.map(|s| s.to_string())),
+        Err(_) => (None, reporter_email.map(std::string::ToString::to_string)),
     };
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;

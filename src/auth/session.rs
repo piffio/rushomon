@@ -7,9 +7,9 @@ use jwt_compact::{
 use serde::{Deserialize, Serialize};
 use worker::{Error, Result, kv::KvStore};
 
-const SESSION_TTL_SECONDS: u64 = 604800; // 7 days
+const SESSION_TTL_SECONDS: u64 = 604_800; // 7 days
 const ACCESS_TOKEN_TTL_SECONDS: u64 = 3600; // 1 hour
-const REFRESH_TOKEN_TTL_SECONDS: u64 = 604800; // 7 days
+const REFRESH_TOKEN_TTL_SECONDS: u64 = 604_800; // 7 days
 const MIN_JWT_SECRET_LENGTH: usize = 32; // Minimum 32 characters for security
 
 /// Token type for distinguishing between access and refresh tokens
@@ -20,17 +20,19 @@ pub enum TokenType {
 }
 
 impl TokenType {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
         match self {
-            TokenType::Access => "access",
-            TokenType::Refresh => "refresh",
+            Self::Access => "access",
+            Self::Refresh => "refresh",
         }
     }
 
-    pub fn ttl_seconds(&self) -> u64 {
+    #[must_use]
+    pub const fn ttl_seconds(&self) -> u64 {
         match self {
-            TokenType::Access => ACCESS_TOKEN_TTL_SECONDS,
-            TokenType::Refresh => REFRESH_TOKEN_TTL_SECONDS,
+            Self::Access => ACCESS_TOKEN_TTL_SECONDS,
+            Self::Refresh => REFRESH_TOKEN_TTL_SECONDS,
         }
     }
 }
@@ -61,8 +63,13 @@ pub struct UserContext {
 }
 
 /// Creates a JWT token with user and organization information
+///
 /// This is the legacy function that creates a token with default (refresh) TTL
-/// For new code, use create_jwt_with_type() to explicitly specify the token type
+/// For new code, use `create_jwt_with_type()` to explicitly specify the token type
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn create_jwt(
     user_id: &str,
     org_id: &str,
@@ -102,6 +109,10 @@ pub fn validate_jwt_secret(secret: &str) -> Result<()> {
 }
 
 /// Creates a JWT token with a specific token type (access or refresh)
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn create_jwt_with_type(
     user_id: &str,
     org_id: &str,
@@ -131,10 +142,14 @@ pub fn create_jwt_with_type(
 
     Hs256
         .token(&header, &claims, &key)
-        .map_err(|e| Error::RustError(format!("Failed to create JWT: {}", e)))
+        .map_err(|e| Error::RustError(format!("Failed to create JWT: {e}")))
 }
 
 /// Creates an access token (1 hour expiry)
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn create_access_token(
     user_id: &str,
     org_id: &str,
@@ -146,6 +161,10 @@ pub fn create_access_token(
 }
 
 /// Creates a refresh token (7 days expiry)
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn create_refresh_token(
     user_id: &str,
     org_id: &str,
@@ -164,6 +183,10 @@ pub fn create_refresh_token(
 }
 
 /// Validates a JWT token and returns the claims
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn validate_jwt(token: &str, secret: &str) -> Result<JwtClaims> {
     // Validate secret meets minimum requirements before attempting validation
     validate_jwt_secret(secret)?;
@@ -173,14 +196,14 @@ pub fn validate_jwt(token: &str, secret: &str) -> Result<JwtClaims> {
     let untrusted_token = match UntrustedToken::new(token) {
         Ok(t) => t,
         Err(e) => {
-            return Err(Error::RustError(format!("Invalid JWT format: {}", e)));
+            return Err(Error::RustError(format!("Invalid JWT format: {e}")));
         }
     };
 
     let token: Token<JwtClaims> = match Hs256.validator(&key).validate(&untrusted_token) {
         Ok(t) => t,
         Err(e) => {
-            return Err(Error::RustError(format!("Invalid JWT: {}", e)));
+            return Err(Error::RustError(format!("Invalid JWT: {e}")));
         }
     };
 
@@ -196,93 +219,106 @@ pub fn validate_jwt(token: &str, secret: &str) -> Result<JwtClaims> {
 }
 
 /// Creates a session cookie with the JWT token
+#[must_use]
 pub fn create_session_cookie(jwt: &str) -> String {
     create_session_cookie_with_scheme(jwt, "https")
 }
 
 /// Creates a session cookie with the JWT token and specified scheme
+#[must_use]
 pub fn create_session_cookie_with_scheme(jwt: &str, scheme: &str) -> String {
     let secure_part = if scheme == "https" { " Secure;" } else { "" };
     format!(
-        "rushomon_session={}; HttpOnly;{} SameSite=Lax; Path=/; Max-Age={}",
-        jwt, secure_part, SESSION_TTL_SECONDS
+        "rushomon_session={jwt}; HttpOnly;{secure_part} SameSite=Lax; Path=/; Max-Age={SESSION_TTL_SECONDS}"
     )
 }
 
 /// Parses the Cookie header and extracts the session token
+#[must_use]
 pub fn parse_cookie_header(cookie_header: &str) -> Option<String> {
     cookie_header.split(';').find_map(|cookie| {
         let cookie = cookie.trim();
         cookie
             .strip_prefix("rushomon_session=")
-            .map(|value| value.to_string())
+            .map(std::string::ToString::to_string)
     })
 }
 
 /// Creates a logout cookie that expires immediately
+#[must_use]
 pub fn create_logout_cookie() -> String {
     "rushomon_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0".to_string()
 }
 
 /// Creates an access token cookie (httpOnly for security)
+#[must_use]
 pub fn create_access_cookie(jwt: &str) -> String {
     create_access_cookie_with_scheme(jwt, "https")
 }
 
 /// Creates an access token cookie with specified scheme
+#[must_use]
 pub fn create_access_cookie_with_scheme(jwt: &str, scheme: &str) -> String {
     let secure_part = if scheme == "https" { " Secure;" } else { "" };
     format!(
-        "rushomon_access={}; HttpOnly;{} SameSite=Lax; Path=/; Max-Age={}",
-        jwt, secure_part, ACCESS_TOKEN_TTL_SECONDS
+        "rushomon_access={jwt}; HttpOnly;{secure_part} SameSite=Lax; Path=/; Max-Age={ACCESS_TOKEN_TTL_SECONDS}"
     )
 }
 
 /// Parses the Cookie header and extracts the access token
+#[must_use]
 pub fn parse_access_cookie_header(cookie_header: &str) -> Option<String> {
     cookie_header.split(';').find_map(|cookie| {
         let cookie = cookie.trim();
         cookie
             .strip_prefix("rushomon_access=")
-            .map(|value| value.to_string())
+            .map(std::string::ToString::to_string)
     })
 }
 
 /// Creates a logout cookie for access token that expires immediately
+#[must_use]
 pub fn create_access_logout_cookie() -> String {
     "rushomon_access=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0".to_string()
 }
 
 /// Creates a refresh token cookie (httpOnly for security)
+#[must_use]
 pub fn create_refresh_cookie(jwt: &str) -> String {
     create_refresh_cookie_with_scheme(jwt, "https")
 }
 
 /// Creates a refresh token cookie with specified scheme
+#[must_use]
 pub fn create_refresh_cookie_with_scheme(jwt: &str, scheme: &str) -> String {
     let secure_part = if scheme == "https" { " Secure;" } else { "" };
     format!(
-        "rushomon_refresh={}; HttpOnly;{} SameSite=Lax; Path=/; Max-Age={}",
-        jwt, secure_part, REFRESH_TOKEN_TTL_SECONDS
+        "rushomon_refresh={jwt}; HttpOnly;{secure_part} SameSite=Lax; Path=/; Max-Age={REFRESH_TOKEN_TTL_SECONDS}"
     )
 }
 
 /// Creates a logout cookie for refresh token that expires immediately
+#[must_use]
 pub fn create_refresh_logout_cookie() -> String {
     "rushomon_refresh=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0".to_string()
 }
 
 /// Parses the Cookie header and extracts the refresh token
+#[must_use]
 pub fn parse_refresh_cookie_header(cookie_header: &str) -> Option<String> {
     cookie_header.split(';').find_map(|cookie| {
         let cookie = cookie.trim();
         cookie
             .strip_prefix("rushomon_refresh=")
-            .map(|value| value.to_string())
+            .map(std::string::ToString::to_string)
     })
 }
 
 /// Stores session data in KV with TTL
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn store_session(
     kv: &KvStore,
     session_id: &str,
@@ -296,9 +332,9 @@ pub async fn store_session(
         created_at: now,
     };
 
-    let key = format!("session:{}", session_id);
+    let key = format!("session:{session_id}");
     let value = serde_json::to_string(&session_data)
-        .map_err(|e| Error::RustError(format!("Failed to serialize session: {}", e)))?;
+        .map_err(|e| Error::RustError(format!("Failed to serialize session: {e}")))?;
 
     kv.put(&key, value)?
         .expiration_ttl(SESSION_TTL_SECONDS)
@@ -309,13 +345,17 @@ pub async fn store_session(
 }
 
 /// Retrieves session data from KV
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn get_session(kv: &KvStore, session_id: &str) -> Result<Option<SessionData>> {
-    let key = format!("session:{}", session_id);
+    let key = format!("session:{session_id}");
 
     match kv.get(&key).text().await? {
         Some(value) => {
             let session_data = serde_json::from_str(&value)
-                .map_err(|e| Error::RustError(format!("Failed to parse session: {}", e)))?;
+                .map_err(|e| Error::RustError(format!("Failed to parse session: {e}")))?;
             Ok(Some(session_data))
         }
         None => Ok(None),
@@ -323,8 +363,12 @@ pub async fn get_session(kv: &KvStore, session_id: &str) -> Result<Option<Sessio
 }
 
 /// Deletes a session from KV
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn delete_session(kv: &KvStore, session_id: &str) -> Result<()> {
-    let key = format!("session:{}", session_id);
+    let key = format!("session:{session_id}");
     kv.delete(&key).await?;
     Ok(())
 }
@@ -334,7 +378,7 @@ mod chrono {
     pub struct Utc;
 
     impl Utc {
-        pub fn now() -> DateTime {
+        pub const fn now() -> DateTime {
             DateTime
         }
     }
@@ -342,6 +386,7 @@ mod chrono {
     pub struct DateTime;
 
     impl DateTime {
+        #[allow(clippy::unused_self)]
         pub fn timestamp(&self) -> i64 {
             // Get current time in milliseconds and convert to seconds
             (js_sys::Date::now() / 1000.0) as i64

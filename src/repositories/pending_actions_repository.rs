@@ -10,7 +10,7 @@ use worker::d1::D1Database;
 pub struct PendingActionsRepository;
 
 impl PendingActionsRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 

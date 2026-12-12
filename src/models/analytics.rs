@@ -4,14 +4,14 @@ use utoipa::ToSchema;
 
 /// Time range specification for analytics queries
 /// Extensible design that can grow to support custom ranges, timezones, comparisons, etc.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type")]
 pub enum TimeRange {
     /// Simple days-based range (e.g., "last 7 days", "last 30 days")
     #[schema(example = json!({"type": "days", "value": 7}))]
     Days { value: i64 },
     /// Custom date range with specific timestamps
-    #[schema(example = json!({"type": "custom", "start": 1609459200, "end": 1640995200}))]
+    #[schema(example = json!({"type": "custom", "start": 1_609_459_200, "end": 1_640_995_200}))]
     Custom { start: i64, end: i64 },
 }
 
@@ -22,7 +22,7 @@ impl TimeRange {
         let now = now_timestamp();
 
         match self {
-            TimeRange::Days { value } => {
+            Self::Days { value } => {
                 if *value == 0 {
                     // All time - start from epoch
                     (0, now)
@@ -32,7 +32,7 @@ impl TimeRange {
                     (start, now)
                 }
             }
-            TimeRange::Custom { start, end } => (*start, *end),
+            Self::Custom { start, end } => (*start, *end),
         }
     }
 }
@@ -562,7 +562,7 @@ pub struct OrgAnalyticsResponse {
     /// Whether analytics data is gated due to tier limits
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analytics_gated: Option<bool>,
-    /// Reason analytics are gated (e.g., "click_limit_exceeded", "retention_limited")
+    /// Reason analytics are gated (e.g., "`click_limit_exceeded`", "`retention_limited`")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gated_reason: Option<String>,
 }
@@ -579,7 +579,7 @@ pub struct LinkAnalyticsResponse {
     /// Whether analytics data is gated due to tier limits
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analytics_gated: Option<bool>,
-    /// Reason analytics are gated (e.g., "click_limit_exceeded", "retention_limited")
+    /// Reason analytics are gated (e.g., "`click_limit_exceeded`", "`retention_limited`")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gated_reason: Option<String>,
 }

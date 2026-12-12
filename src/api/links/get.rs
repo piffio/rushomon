@@ -1,6 +1,6 @@
 use crate::services::LinkService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -24,7 +24,7 @@ use worker::*;
 pub async fn handle_get_link(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_link(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_link(
@@ -72,7 +72,7 @@ async fn inner_get_link(
 pub async fn handle_get_link_by_code(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_link_by_code(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_link_by_code(

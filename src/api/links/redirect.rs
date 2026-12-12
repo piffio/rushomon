@@ -8,17 +8,17 @@ use chrono::TimeZone;
 use std::future::Future;
 use std::pin::Pin;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Env, Request, Response, Result, RouteContext, Url, console_log};
 
 /// Determine if the request is on a custom domain by comparing the request host
-/// to the configured SHORT_DOMAIN. Returns Some(hostname) if it's a custom domain,
+/// to the configured `SHORT_DOMAIN`. Returns Some(hostname) if it's a custom domain,
 /// or None if it's the default short domain.
 fn get_custom_host(req: &Request, env: &Env) -> Option<String> {
     let short_domain = env.var("SHORT_DOMAIN").ok().map(|v| v.to_string());
     let request_host = req
         .url()
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_string()));
+        .and_then(|u| u.host_str().map(std::string::ToString::to_string));
 
     match (short_domain, request_host) {
         (Some(sd), Some(rh)) if sd != rh => {
@@ -51,7 +51,7 @@ pub async fn sync_link_mapping_from_link(
         .await
 }
 
-/// Handle public short code redirects: GET /{short_code}
+/// Handle public short code redirects: `GET /{short_code}`
 pub async fn handle_redirect(
     req: Request,
     ctx: RouteContext<()>,
@@ -125,7 +125,7 @@ pub async fn handle_redirect(
     };
 
     let not_found_url = match &custom_host {
-        Some(hostname) => Url::parse(&format!("https://{}/404", hostname))?,
+        Some(hostname) => Url::parse(&format!("https://{hostname}/404"))?,
         None => Url::parse(&format!("{}/404", get_frontend_url(&ctx.env)))?,
     };
 
@@ -159,14 +159,16 @@ pub async fn handle_redirect(
         if let Some(ref ua) = user_agent {
             let device = detect_device(ua);
             match device {
-                DeviceType::IOS if mapping.ios_url.is_some() => mapping.ios_url.as_ref().unwrap(),
-                DeviceType::Android if mapping.android_url.is_some() => {
-                    mapping.android_url.as_ref().unwrap()
-                }
-                DeviceType::Desktop if mapping.desktop_url.is_some() => {
-                    mapping.desktop_url.as_ref().unwrap()
-                }
-                _ => &mapping.destination_url,
+                DeviceType::IOS => mapping.ios_url.as_ref().unwrap_or(&mapping.destination_url),
+                DeviceType::Android => mapping
+                    .android_url
+                    .as_ref()
+                    .unwrap_or(&mapping.destination_url),
+                DeviceType::Desktop => mapping
+                    .desktop_url
+                    .as_ref()
+                    .unwrap_or(&mapping.destination_url),
+                DeviceType::Other => &mapping.destination_url,
             }
         } else {
             &mapping.destination_url
@@ -261,8 +263,7 @@ pub async fn handle_redirect(
         let year_month = chrono::Utc
             .timestamp_opt(now, 0)
             .single()
-            .map(|dt| dt.format("%Y-%m").to_string())
-            .unwrap_or_default();
+            .map_or_default(|dt| dt.format("%Y-%m").to_string());
         if !year_month.is_empty() {
             if let Err(e) = repo
                 .log_analytics_event_and_increment(&db, &event, &year_month)

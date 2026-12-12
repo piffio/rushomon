@@ -6,7 +6,7 @@ use crate::models::{LinkAnalyticsResponse, TimeRange};
 use crate::services::analytics_service::get_link_analytics;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext};
 
 /// Helper function to extract query parameters
 fn extract_query_param(query: &str, name: &str) -> Result<String> {
@@ -21,7 +21,7 @@ fn extract_query_param(query: &str, name: &str) -> Result<String> {
                 None
             }
         })
-        .ok_or_else(|| Error::RustError(format!("Missing {} parameter", name)))
+        .ok_or_else(|| Error::RustError(format!("Missing {name} parameter")))
 }
 
 #[utoipa::path(
@@ -47,7 +47,9 @@ fn extract_query_param(query: &str, name: &str) -> Result<String> {
     )
 )]
 pub async fn handle_get_link_analytics(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -69,7 +71,7 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
     let time_range = if let Ok(time_range_str) = extract_query_param(query, "time_range") {
         // New format: JSON TimeRange object
         serde_json::from_str::<TimeRange>(&time_range_str)
-            .map_err(|e| AppError::BadRequest(format!("Invalid time_range parameter: {}", e)))?
+            .map_err(|e| AppError::BadRequest(format!("Invalid time_range parameter: {e}")))?
     } else if let Ok(days_str) = extract_query_param(query, "days") {
         // Simple days parameter (e.g., ?days=7)
         let days = days_str.parse::<i64>().unwrap_or(7);

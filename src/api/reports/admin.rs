@@ -8,7 +8,7 @@ use crate::auth;
 use crate::services::ReportService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -30,7 +30,7 @@ use worker::*;
 pub async fn handle_admin_get_reports(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -60,7 +60,7 @@ async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, App
     let (reports, total) = ReportService::new()
         .list_reports(&db, page, limit, status_filter.as_deref())
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to retrieve reports: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to retrieve reports: {e}")))?;
 
     Ok(Response::from_json(&serde_json::json!({
         "reports": reports,
@@ -68,7 +68,7 @@ async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, App
             "page": page,
             "limit": limit,
             "total": total,
-            "pages": (total as f64 / limit as f64).ceil() as u32
+            "pages": (total as f64 / f64::from(limit)).ceil() as u32
         }
     }))?)
 }
@@ -90,7 +90,7 @@ async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, App
 pub async fn handle_admin_get_report(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -100,7 +100,7 @@ async fn inner_get(req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
     let report_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing report ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -125,7 +125,7 @@ async fn inner_get(req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
 pub async fn handle_admin_update_report(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_update(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -135,12 +135,12 @@ async fn inner_update(mut req: Request, ctx: RouteContext<()>) -> Result<Respons
     let report_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing report ID".to_string()))?
-        .to_string();
+        .clone();
 
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let status = body
         .get("status")
@@ -178,7 +178,7 @@ pub async fn handle_admin_get_pending_reports_count(
 ) -> Result<Response> {
     Ok(inner_count(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_count(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -190,7 +190,7 @@ async fn inner_count(req: Request, ctx: RouteContext<()>) -> Result<Response, Ap
     let count = ReportService::new()
         .count_pending_reports(&db)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to get pending reports count: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to get pending reports count: {e}")))?;
 
     Ok(Response::from_json(&serde_json::json!({ "count": count }))?)
 }

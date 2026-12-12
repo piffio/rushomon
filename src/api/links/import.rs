@@ -6,7 +6,7 @@ use crate::services::{LinkService, SettingsService};
 use crate::utils::validate_and_normalize_tags;
 use crate::utils::{now_timestamp, validate_short_code, validate_url};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[derive(Debug, serde::Deserialize)]
 struct ImportLinkRow {
@@ -121,7 +121,7 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
                 errors.push(ImportError {
                     row: row_num,
                     destination_url: row.destination_url.clone(),
-                    reason: format!("Invalid URL: {}", e),
+                    reason: format!("Invalid URL: {e}"),
                 });
                 continue;
             }
@@ -159,7 +159,7 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
                 errors.push(ImportError {
                     row: row_num,
                     destination_url: destination_url.clone(),
-                    reason: format!("Invalid short code: {}", e),
+                    reason: format!("Invalid short code: {e}"),
                 });
                 continue;
             }
@@ -182,7 +182,7 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
                 let candidate = if attempt == 0 {
                     provided_code.clone()
                 } else {
-                    format!("{}-{}", provided_code, attempt)
+                    format!("{provided_code}-{attempt}")
                 };
                 if !kv::links::short_code_exists(&kv, &candidate).await? {
                     resolved = Some(candidate);
@@ -193,7 +193,7 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
             match resolved {
                 Some(c) => short_code = c,
                 None => {
-                    match link_service
+                    if let Ok(c) = link_service
                         .generate_progressive_short_code(
                             &kv,
                             &db,
@@ -204,60 +204,51 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
                         )
                         .await
                     {
-                        Ok(c) => {
-                            warnings.push(ImportWarning {
-                                row: row_num,
-                                destination_url: destination_url.clone(),
-                                reason: format!(
-                                    "Short code '{}' conflicted with an existing link; a random code was assigned",
-                                    provided_code
-                                ),
-                            });
-                            short_code = c;
-                        }
-                        Err(_) => {
-                            failed += 1;
-                            errors.push(ImportError {
-                                row: row_num,
-                                destination_url: destination_url.clone(),
-                                reason: "Failed to generate a unique short code after conflict"
-                                    .to_string(),
-                            });
-                            continue;
-                        }
+                        warnings.push(ImportWarning {
+                            row: row_num,
+                            destination_url: destination_url.clone(),
+                            reason: format!(
+                                "Short code '{provided_code}' conflicted with an existing link; a random code was assigned"
+                            ),
+                        });
+                        short_code = c;
+                    } else {
+                        failed += 1;
+                        errors.push(ImportError {
+                            row: row_num,
+                            destination_url: destination_url.clone(),
+                            reason: "Failed to generate a unique short code after conflict"
+                                .to_string(),
+                        });
+                        continue;
                     }
                 }
             }
+        } else if let Ok(c) = link_service
+            .generate_progressive_short_code(
+                &kv,
+                &db,
+                &ctx.env,
+                lengths.min_random_length,
+                lengths.system_min_length,
+                exclude_ambiguous,
+            )
+            .await
+        {
+            short_code = c;
         } else {
-            match link_service
-                .generate_progressive_short_code(
-                    &kv,
-                    &db,
-                    &ctx.env,
-                    lengths.min_random_length,
-                    lengths.system_min_length,
-                    exclude_ambiguous,
-                )
-                .await
-            {
-                Ok(c) => short_code = c,
-                Err(_) => {
-                    failed += 1;
-                    errors.push(ImportError {
-                        row: row_num,
-                        destination_url: destination_url.clone(),
-                        reason: "Failed to generate unique short code".to_string(),
-                    });
-                    continue;
-                }
-            }
+            failed += 1;
+            errors.push(ImportError {
+                row: row_num,
+                destination_url: destination_url.clone(),
+                reason: "Failed to generate unique short code".to_string(),
+            });
+            continue;
         }
 
-        let mut normalized_tags = if let Some(ref tags) = row.tags {
+        let mut normalized_tags = row.tags.as_ref().map_or_else(Vec::new, |tags| {
             validate_and_normalize_tags(tags).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        });
 
         if let Some(ref tier_limits) = limits
             && let Some(max_tags) = tier_limits.max_tags
@@ -276,8 +267,7 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
                 row: row_num,
                 destination_url: destination_url.clone(),
                 reason: format!(
-                    "Tags skipped: would exceed tag limit ({} max). Consider upgrading your plan.",
-                    max_tags
+                    "Tags skipped: would exceed tag limit ({max_tags} max). Consider upgrading your plan."
                 ),
             });
             normalized_tags.clear();
@@ -294,12 +284,12 @@ pub async fn handle_import_links(mut req: Request, ctx: RouteContext<()>) -> Res
 
         let link_id = uuid::Uuid::new_v4().to_string();
         let link = Link {
-            id: link_id.clone(),
-            org_id: org_id.to_string(),
+            id: link_id,
+            org_id: org_id.clone(),
             short_code: short_code.clone(),
             destination_url: destination_url.clone(),
             title,
-            created_by: user_id.to_string(),
+            created_by: user_id.clone(),
             created_at: now,
             updated_at: None,
             expires_at: row.expires_at,

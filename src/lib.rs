@@ -1,4 +1,4 @@
-use worker::*;
+use worker::{Context, Env, Method, Request, Response, Result, Url, event};
 
 mod api;
 pub mod auth;
@@ -14,6 +14,12 @@ pub mod utils;
 
 use middleware::{add_cors_headers, add_security_headers, rebuild_asset_response};
 
+fn url_authority(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("");
+    url.port()
+        .map_or_else(|| host.to_string(), |port| format!("{host}:{port}"))
+}
+
 #[event(fetch)]
 async fn main(req: Request, env: Env, worker_ctx: Context) -> Result<Response> {
     // Set up panic hook for better error messages
@@ -26,7 +32,7 @@ async fn main(req: Request, env: Env, worker_ctx: Context) -> Result<Response> {
 
     // Extract origin and URL scheme for CORS and security headers (before router consumes request)
     let origin = req.headers().get("Origin").ok().flatten();
-    let is_https = req.url().map(|u| u.scheme() == "https").unwrap_or(false);
+    let is_https = req.url().is_ok_and(|u| u.scheme() == "https");
 
     // With run_worker_first = true in wrangler config, the Worker runs before static assets.
     // Determine if this request is to the frontend domain (vs redirect domain like rush.mn).
@@ -34,18 +40,11 @@ async fn main(req: Request, env: Env, worker_ctx: Context) -> Result<Response> {
     let url = req.url()?;
     let path = url.path();
 
-    let request_authority = match url.port() {
-        Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
-        None => url.host_str().unwrap_or("").to_string(),
-    };
+    let request_authority = url_authority(&url);
     let frontend_url_str = crate::utils::get_frontend_url(&env);
     let frontend_authority = Url::parse(&frontend_url_str)
         .ok()
-        .map(|u| match u.port() {
-            Some(port) => format!("{}:{}", u.host_str().unwrap_or(""), port),
-            None => u.host_str().unwrap_or("").to_string(),
-        })
-        .unwrap_or_default();
+        .map_or_default(|u| url_authority(&u));
     let is_frontend_domain = request_authority == frontend_authority;
 
     // Serve static assets on the frontend domain for non-API routes.

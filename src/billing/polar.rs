@@ -1,6 +1,6 @@
 use super::provider::BillingProvider;
 use super::types::{CheckoutSession, CreateCheckoutSessionParams};
-use worker::*;
+use worker::{Fetch, Headers, Method, Request, RequestInit, Result, wasm_bindgen};
 
 const POLAR_API_BASE: &str = "https://api.polar.sh";
 const POLAR_SANDBOX_BASE: &str = "https://sandbox-api.polar.sh";
@@ -11,14 +11,14 @@ pub struct PolarClient {
 }
 
 impl PolarClient {
-    pub fn new(access_token: String, sandbox: bool) -> Self {
+    pub const fn new(access_token: String, sandbox: bool) -> Self {
         Self {
             access_token,
             sandbox,
         }
     }
 
-    fn api_base(&self) -> &str {
+    const fn api_base(&self) -> &str {
         if self.sandbox {
             POLAR_SANDBOX_BASE
         } else {
@@ -55,8 +55,7 @@ impl PolarClient {
                 .unwrap_or("Polar API error")
                 .to_string();
             return Err(worker::Error::RustError(format!(
-                "Polar API error {}: {}",
-                status, msg
+                "Polar API error {status}: {msg}"
             )));
         }
 
@@ -87,8 +86,7 @@ impl PolarClient {
                 .unwrap_or("Polar API error")
                 .to_string();
             return Err(worker::Error::RustError(format!(
-                "Polar API error {}: {}",
-                status, msg
+                "Polar API error {status}: {msg}"
             )));
         }
 
@@ -126,13 +124,13 @@ impl PolarClient {
         Ok(portal_url.to_string())
     }
 
-    /// Finds a Polar customer by external_id (our billing_account_id).
+    /// Finds a Polar customer by `external_id` (our `billing_account_id`).
     /// Returns the customer ID if found, None if not found.
     /// Used to prevent duplicate customer creation during checkout.
     pub async fn find_customer_by_external_id(&self, external_id: &str) -> Result<Option<String>> {
         // URL encode the external_id to handle special characters
         let encoded_id = urlencoding::encode(external_id);
-        let path = format!("/v1/customers?external_id={}", encoded_id);
+        let path = format!("/v1/customers?external_id={encoded_id}");
         let json = self.get_json(&path).await?;
 
         let customers = json["items"].as_array().ok_or_else(|| {
@@ -191,7 +189,9 @@ impl BillingProvider for PolarClient {
             .ok_or_else(|| worker::Error::RustError("Missing checkout URL".to_string()))?
             .to_string();
 
-        let customer_id = json["customer_id"].as_str().map(|s| s.to_string());
+        let customer_id = json["customer_id"]
+            .as_str()
+            .map(std::string::ToString::to_string);
 
         Ok(CheckoutSession {
             id,
@@ -209,8 +209,7 @@ pub fn polar_client_from_env(env: &worker::Env) -> Result<PolarClient> {
 
     let sandbox = env
         .var("POLAR_SANDBOX")
-        .map(|v| v.to_string() == "true")
-        .unwrap_or(true);
+        .map_or(true, |v| v.to_string() == "true");
 
     Ok(PolarClient::new(access_token, sandbox))
 }

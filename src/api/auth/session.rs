@@ -7,8 +7,9 @@ use crate::auth;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
 use crate::services::AuthService;
 use crate::utils::AppError;
+use subtle::ConstantTimeEq;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 // ── GET /api/auth/me ─────────────────────────────────────────────────────────
 
@@ -31,7 +32,7 @@ use worker::*;
 pub async fn handle_get_current_user(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_current_user(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_current_user(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -106,16 +107,14 @@ pub async fn handle_token_refresh(req: Request, ctx: RouteContext<()>) -> Result
         Err(_) => return Response::error("Failed to read cookies", 500),
     };
 
-    let refresh_token = match auth::session::parse_refresh_cookie_header(&cookie_header) {
-        Some(token) => token,
-        None => return Response::error("Missing refresh token", 401),
+    let Some(refresh_token) = auth::session::parse_refresh_cookie_header(&cookie_header) else {
+        return Response::error("Missing refresh token", 401);
     };
 
     // Validate refresh token JWT
     let jwt_secret = ctx.env.secret("JWT_SECRET")?.to_string();
-    let claims = match auth::session::validate_jwt(&refresh_token, &jwt_secret) {
-        Ok(claims) => claims,
-        Err(_) => return Response::error("Invalid or expired refresh token", 401),
+    let Ok(claims) = auth::session::validate_jwt(&refresh_token, &jwt_secret) else {
+        return Response::error("Invalid or expired refresh token", 401);
     };
 
     // Verify it's a refresh token
@@ -162,7 +161,6 @@ pub async fn handle_token_refresh(req: Request, ctx: RouteContext<()>) -> Result
     };
 
     // Verify user_id matches (constant-time comparison to prevent timing attacks)
-    use subtle::ConstantTimeEq;
     let session_user_id_bytes = session.user_id.as_bytes();
     let claims_user_id_bytes = claims.sub.as_bytes();
 
@@ -181,9 +179,8 @@ pub async fn handle_token_refresh(req: Request, ctx: RouteContext<()>) -> Result
     // Get fresh user data from database to get current role
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let auth_service = AuthService::new();
-    let user = match auth_service.get_user_by_id(&db, &claims.sub).await? {
-        Some(user) => user,
-        None => return Response::error("User not found", 404),
+    let Some(user) = auth_service.get_user_by_id(&db, &claims.sub).await? else {
+        return Response::error("User not found", 404);
     };
 
     // Generate new access token (1 hour) with fresh role from database
@@ -199,8 +196,7 @@ pub async fn handle_token_refresh(req: Request, ctx: RouteContext<()>) -> Result
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
 
     let scheme = if domain.starts_with("localhost") {
         "http"
@@ -236,7 +232,7 @@ pub async fn handle_token_refresh(req: Request, ctx: RouteContext<()>) -> Result
 pub async fn handle_logout(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_logout(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_logout(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {

@@ -1,11 +1,12 @@
+//! Email Notification Service
+//!
+//! Sends the monthly statistics summary email to all opted-in users.
+//!
+//! Called by the `"0 8 2 * *"` cron trigger (8 AM UTC on day 2 of each month).
+//! Emails are always sent regardless of activity level — zero-link users get a
+//! "create your first link" nudge, zero-click users see their (empty) stats.
+
 use crate::repositories::notification_preferences_repository::NotificationPreferencesRepository;
-/// Email Notification Service
-///
-/// Sends the monthly statistics summary email to all opted-in users.
-///
-/// Called by the `"0 8 2 * *"` cron trigger (8 AM UTC on day 2 of each month).
-/// Emails are always sent regardless of activity level — zero-link users get a
-/// "create your first link" nudge, zero-click users see their (empty) stats.
 use crate::repositories::{AnalyticsRepository, LinkRepository, OrgRepository};
 use crate::utils::email::{OrgMonthlySummary, TopLinkSummary, send_monthly_stats_email};
 use crate::utils::{get_frontend_url, is_mailgun_configured};
@@ -15,7 +16,7 @@ use worker::{Env, console_error, console_log, console_warn};
 
 /// Format a year/month pair as a "YYYY-MM" string for the counter table.
 fn year_month_label(year: i32, month: u32) -> String {
-    format!("{:04}-{:02}", year, month)
+    format!("{year:04}-{month:02}")
 }
 
 /// Format a year/month pair as a human-readable label, e.g. "May 2026".
@@ -35,7 +36,7 @@ fn month_label(year: i32, month: u32) -> String {
         12 => "December",
         _ => "Unknown",
     };
-    format!("{} {}", month_name, year)
+    format!("{month_name} {year}")
 }
 
 /// Send the monthly statistics email to every opted-in, non-suspended user.

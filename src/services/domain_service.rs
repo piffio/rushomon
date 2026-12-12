@@ -12,7 +12,7 @@ pub struct DomainService {
 }
 
 impl DomainService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             repo: CustomDomainRepository::new(),
         }
@@ -21,8 +21,8 @@ impl DomainService {
     /// Apply tier downgrade enforcement for custom domains
     ///
     /// When a user downgrades, we:
-    /// 1. Keep the N oldest active domains (where N = max_custom_domains for new tier)
-    /// 2. Mark excess domains as inactive_downgrade
+    /// 1. Keep the N oldest active domains (where N = `max_custom_domains` for new tier)
+    /// 2. Mark excess domains as `inactive_downgrade`
     /// 3. Return the list of deactivated domains for notification/email
     ///
     /// Downgrade scenarios:

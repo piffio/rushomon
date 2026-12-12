@@ -2,7 +2,7 @@
 ///
 /// GET /api/auth/providers — lists OAuth providers enabled on this instance.
 use crate::auth;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -15,10 +15,10 @@ use worker::*;
     )
 )]
 pub async fn handle_list_auth_providers(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await)
+    Ok(inner(&req, &ctx))
 }
 
-async fn inner(req: Request, ctx: RouteContext<()>) -> Response {
+fn inner(req: &Request, ctx: &RouteContext<()>) -> Response {
     use serde_json::json;
 
     let env = &ctx.env;
@@ -35,7 +35,12 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Response {
     match Response::from_json(&json!({ "providers": providers })) {
         Ok(response) => crate::add_cors_headers(response, origin, env),
         Err(e) => {
-            Response::error(e.to_string(), 500).unwrap_or_else(|_| Response::empty().unwrap())
+            let message = e.to_string();
+            Response::error(message.clone(), 500).unwrap_or_else(|_| {
+                Response::builder()
+                    .with_status(500)
+                    .fixed(message.into_bytes())
+            })
         }
     }
 }

@@ -14,7 +14,7 @@ use crate::repositories::UserRepository;
 use crate::services::AdminService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     get,
@@ -35,7 +35,7 @@ use worker::*;
 pub async fn handle_admin_list_users(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list_users(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list_users(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -69,7 +69,7 @@ async fn inner_list_users(req: Request, ctx: RouteContext<()>) -> Result<Respons
     let (users, total) = AdminService::new()
         .list_users(&db, page, limit)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to list users: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to list users: {e}")))?;
 
     Ok(Response::from_json(&serde_json::json!({
         "users": users,
@@ -96,7 +96,7 @@ async fn inner_list_users(req: Request, ctx: RouteContext<()>) -> Result<Respons
 pub async fn handle_admin_get_user(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_user(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_user(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -106,7 +106,7 @@ async fn inner_get_user(req: Request, ctx: RouteContext<()>) -> Result<Response,
     let user_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing user ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -132,7 +132,7 @@ async fn inner_get_user(req: Request, ctx: RouteContext<()>) -> Result<Response,
 pub async fn handle_admin_suspend_user(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_suspend_user(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_suspend_user(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -142,12 +142,12 @@ async fn inner_suspend_user(mut req: Request, ctx: RouteContext<()>) -> Result<R
     let target_user_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing user ID".to_string()))?
-        .to_string();
+        .clone();
 
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let reason = body
         .get("reason")
@@ -178,7 +178,7 @@ async fn inner_suspend_user(mut req: Request, ctx: RouteContext<()>) -> Result<R
             }
             let mut disabled_link =
                 serde_json::from_value::<crate::models::link::Link>(link.clone())
-                    .map_err(|e| AppError::Internal(format!("Failed to parse link: {}", e)))?;
+                    .map_err(|e| AppError::Internal(format!("Failed to parse link: {e}")))?;
             disabled_link.status = LinkStatus::Disabled;
             sync_link_mapping_from_link(&db, &kv, &disabled_link).await?;
         }
@@ -207,7 +207,7 @@ async fn inner_suspend_user(mut req: Request, ctx: RouteContext<()>) -> Result<R
 pub async fn handle_admin_unsuspend_user(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_unsuspend_user(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_unsuspend_user(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -217,14 +217,14 @@ async fn inner_unsuspend_user(req: Request, ctx: RouteContext<()>) -> Result<Res
     let target_user_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing user ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
     AdminService::new()
         .unsuspend_user(&db, &target_user_id)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to unsuspend user: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to unsuspend user: {e}")))?;
 
     Ok(Response::from_json(&serde_json::json!({
         "success": true,
@@ -250,7 +250,7 @@ async fn inner_unsuspend_user(req: Request, ctx: RouteContext<()>) -> Result<Res
 pub async fn handle_admin_delete_user(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_delete_user(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_delete_user(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -260,7 +260,7 @@ async fn inner_delete_user(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     let target_user_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing user ID".to_string()))?
-        .to_string();
+        .clone();
 
     if target_user_id == user_ctx.user_id {
         return Err(AppError::BadRequest(
@@ -271,7 +271,7 @@ async fn inner_delete_user(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     if body.get("confirmation").and_then(|c| c.as_str()) != Some("DELETE") {
         return Err(AppError::BadRequest(
@@ -322,7 +322,7 @@ pub async fn handle_admin_update_user_role(
 ) -> Result<Response> {
     Ok(inner_update_user_role(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update_user_role(
@@ -335,12 +335,12 @@ async fn inner_update_user_role(
     let target_user_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing user ID".to_string()))?
-        .to_string();
+        .clone();
 
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let new_role = body
         .get("role")

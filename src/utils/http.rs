@@ -1,7 +1,8 @@
 /// HTTP utilities for request handling
-use worker::*;
+use worker::Request;
 
 /// Extract client IP from Cloudflare headers
+#[must_use]
 pub fn get_client_ip(req: &Request) -> String {
     if let Ok(Some(ip)) = req.headers().get("CF-Connecting-IP") {
         return ip;
@@ -22,6 +23,7 @@ pub fn get_client_ip(req: &Request) -> String {
 }
 
 /// Hash an IP address for logging to avoid storing raw IPs
+#[must_use]
 pub fn hash_ip(ip: &str) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};

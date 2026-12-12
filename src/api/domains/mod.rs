@@ -1,7 +1,7 @@
 /// Custom domain management API
 ///
 /// Endpoints for managing custom domains per organization (Pro+ feature).
-/// SSL certificates are handled via Cloudflare for SaaS.
+/// SSL certificates are handled via Cloudflare for `SaaS`.
 pub mod create;
 pub mod delete;
 pub mod list;

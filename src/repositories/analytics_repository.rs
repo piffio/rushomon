@@ -10,7 +10,7 @@ use worker::d1::D1Database;
 pub struct AnalyticsRepository;
 
 impl AnalyticsRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -41,10 +41,7 @@ impl AnalyticsRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(val["count"].as_f64().unwrap_or(0.0) as i64),
-            None => Ok(0),
-        }
+        Ok(result.map_or(0, |val| val["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Get clicks over time for a link, grouped by day
@@ -237,10 +234,7 @@ impl AnalyticsRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(val["count"].as_f64().unwrap_or(0.0) as i64),
-            None => Ok(0),
-        }
+        Ok(result.map_or(0, |val| val["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Get unique link count clicked in an org within a time range
@@ -262,10 +256,7 @@ impl AnalyticsRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(val["count"].as_f64().unwrap_or(0.0) as i64),
-            None => Ok(0),
-        }
+        Ok(result.map_or(0, |val| val["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Get clicks over time for an org, grouped by day
@@ -337,8 +328,10 @@ impl AnalyticsRepository {
             .filter_map(|row| {
                 let link_id = row["link_id"].as_str()?.to_string();
                 let short_code = row["short_code"].as_str()?.to_string();
-                let title = row["title"].as_str().map(|s| s.to_string());
-                let custom_domain = row["custom_domain"].as_str().map(|s| s.to_string());
+                let title = row["title"].as_str().map(std::string::ToString::to_string);
+                let custom_domain = row["custom_domain"]
+                    .as_str()
+                    .map(std::string::ToString::to_string);
                 let count = row["count"].as_f64()? as i64;
                 Some(TopLinkCount {
                     link_id,
@@ -495,14 +488,11 @@ impl AnalyticsRepository {
             .bind(&[org_id.into(), year_month.into()])?
             .first::<serde_json::Value>(None)
             .await?;
-        match result {
-            Some(val) => Ok(val["count"].as_f64().unwrap_or(0.0) as i64),
-            None => Ok(0),
-        }
+        Ok(result.map_or(0, |val| val["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Top links for an org in a specific calendar month.
-    /// Only reads the small link_monthly_clicks table, ordered by the counter.
+    /// Only reads the small `link_monthly_clicks` table, ordered by the counter.
     pub async fn get_org_monthly_top_links(
         &self,
         db: &D1Database,
@@ -528,8 +518,10 @@ impl AnalyticsRepository {
             .filter_map(|row| {
                 let link_id = row["link_id"].as_str()?.to_string();
                 let short_code = row["short_code"].as_str()?.to_string();
-                let title = row["title"].as_str().map(|s| s.to_string());
-                let custom_domain = row["custom_domain"].as_str().map(|s| s.to_string());
+                let title = row["title"].as_str().map(std::string::ToString::to_string);
+                let custom_domain = row["custom_domain"]
+                    .as_str()
+                    .map(std::string::ToString::to_string);
                 let count = row["count"].as_f64()? as i64;
                 Some(TopLinkCount {
                     link_id,
@@ -563,10 +555,7 @@ impl AnalyticsRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(val["links_created"].as_f64().unwrap_or(0.0) as i64),
-            None => Ok(0),
-        }
+        Ok(result.map_or(0, |val| val["links_created"].as_f64().unwrap_or(0.0) as i64))
     }
 }
 

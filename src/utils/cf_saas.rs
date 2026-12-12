@@ -1,12 +1,12 @@
-/// Cloudflare for SaaS API client
+/// Cloudflare for `SaaS` API client
 ///
 /// Thin async wrapper around the Cloudflare Custom Hostnames API.
 /// Used to register customer domains so CF can issue SSL certificates
 /// and route traffic through our Worker.
 ///
 /// Required env vars:
-///   CF_ZONE_ID   - Cloudflare Zone ID for the rush.mn zone
-///   CF_API_TOKEN - CF API token with ssl_and_certificates:edit permission
+///   `CF_ZONE_ID`   - Cloudflare Zone ID for the rush.mn zone
+///   `CF_API_TOKEN` - CF API token with `ssl_and_certificates:edit` permission
 use serde::{Deserialize, Serialize};
 use worker::{Env, Fetch, Headers, Method, Request as WorkerRequest, RequestInit};
 
@@ -103,13 +103,17 @@ fn get_cf_credentials(env: &Env) -> Option<(String, String)> {
 /// Build CF API authorization headers
 fn build_headers(api_token: &str) -> worker::Result<Headers> {
     let headers = Headers::new();
-    headers.set("Authorization", &format!("Bearer {}", api_token))?;
+    headers.set("Authorization", &format!("Bearer {api_token}"))?;
     headers.set("Content-Type", "application/json")?;
     Ok(headers)
 }
 
-/// Create a custom hostname in CF for SaaS.
+/// Create a custom hostname in CF for `SaaS`.
 /// Returns the CF hostname record on success, or None if CF credentials are not configured.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn create_custom_hostname(
     env: &Env,
     hostname: &str,
@@ -118,7 +122,7 @@ pub async fn create_custom_hostname(
         return Ok(None);
     };
 
-    let url = format!("{}/zones/{}/custom_hostnames", CF_API_BASE, zone_id);
+    let url = format!("{CF_API_BASE}/zones/{zone_id}/custom_hostnames");
 
     let body = CreateCustomHostnameBody {
         hostname: hostname.to_string(),
@@ -134,7 +138,7 @@ pub async fn create_custom_hostname(
     };
 
     let body_str = serde_json::to_string(&body)
-        .map_err(|e| worker::Error::RustError(format!("Failed to serialize CF request: {}", e)))?;
+        .map_err(|e| worker::Error::RustError(format!("Failed to serialize CF request: {e}")))?;
 
     let headers = build_headers(&api_token)?;
     let mut init = RequestInit::new();
@@ -148,10 +152,7 @@ pub async fn create_custom_hostname(
     let text = resp.text().await?;
     let parsed: CfApiResponse<CfCustomHostnameResult> =
         serde_json::from_str(&text).map_err(|e| {
-            worker::Error::RustError(format!(
-                "Failed to parse CF response: {} — body: {}",
-                e, text
-            ))
+            worker::Error::RustError(format!("Failed to parse CF response: {e} — body: {text}"))
         })?;
 
     if !parsed.success {
@@ -171,6 +172,10 @@ pub async fn create_custom_hostname(
 
 /// Fetch the current status of a custom hostname from CF.
 /// Returns None if CF credentials are not configured or the hostname was not found (deleted externally).
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn get_custom_hostname(
     env: &Env,
     cf_hostname_id: &str,
@@ -179,10 +184,7 @@ pub async fn get_custom_hostname(
         return Ok(None);
     };
 
-    let url = format!(
-        "{}/zones/{}/custom_hostnames/{}",
-        CF_API_BASE, zone_id, cf_hostname_id
-    );
+    let url = format!("{CF_API_BASE}/zones/{zone_id}/custom_hostnames/{cf_hostname_id}");
 
     let headers = build_headers(&api_token)?;
     let mut init = RequestInit::new();
@@ -200,10 +202,7 @@ pub async fn get_custom_hostname(
     let text = resp.text().await?;
     let parsed: CfApiResponse<CfCustomHostnameResult> =
         serde_json::from_str(&text).map_err(|e| {
-            worker::Error::RustError(format!(
-                "Failed to parse CF response: {} — body: {}",
-                e, text
-            ))
+            worker::Error::RustError(format!("Failed to parse CF response: {e} — body: {text}"))
         })?;
 
     if !parsed.success {
@@ -221,17 +220,18 @@ pub async fn get_custom_hostname(
     Ok(parsed.result)
 }
 
-/// Delete a custom hostname from CF for SaaS.
+/// Delete a custom hostname from CF for `SaaS`.
 /// Returns Ok(()) whether or not CF credentials are configured (no-op if unconfigured).
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn delete_custom_hostname(env: &Env, cf_hostname_id: &str) -> worker::Result<()> {
     let Some((zone_id, api_token)) = get_cf_credentials(env) else {
         return Ok(());
     };
 
-    let url = format!(
-        "{}/zones/{}/custom_hostnames/{}",
-        CF_API_BASE, zone_id, cf_hostname_id
-    );
+    let url = format!("{CF_API_BASE}/zones/{zone_id}/custom_hostnames/{cf_hostname_id}");
 
     let headers = build_headers(&api_token)?;
     let mut init = RequestInit::new();
@@ -244,8 +244,7 @@ pub async fn delete_custom_hostname(env: &Env, cf_hostname_id: &str) -> worker::
     if status != 200 && status != 204 && status != 404 {
         let text = resp.text().await.unwrap_or_default();
         return Err(worker::Error::RustError(format!(
-            "CF delete hostname failed ({}): {}",
-            status, text
+            "CF delete hostname failed ({status}): {text}"
         )));
     }
 
@@ -253,7 +252,8 @@ pub async fn delete_custom_hostname(env: &Env, cf_hostname_id: &str) -> worker::
     Ok(())
 }
 
-/// Check if CF for SaaS is configured (both env vars present)
+/// Check if CF for `SaaS` is configured (both env vars present)
+#[must_use]
 pub fn is_cf_saas_configured(env: &Env) -> bool {
     get_cf_credentials(env).is_some()
 }

@@ -42,6 +42,7 @@ pub struct OrgWithMembersCount {
 
 /// Usage stats for billing account
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[allow(clippy::struct_field_names)]
 pub struct UsageStats {
     pub links_created_this_month: i64,
     pub max_links_per_month: Option<i64>,
@@ -61,12 +62,12 @@ pub struct BillingAccountDetails {
 pub struct BillingRepository;
 
 impl BillingRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
-    /// Get all subscriptions with pending_cancellation that have expired.
-    /// Returns provider_subscription_id, billing_account_id, and current_period_end for each.
+    /// Get all subscriptions with `pending_cancellation` that have expired.
+    /// Returns `provider_subscription_id`, `billing_account_id`, and `current_period_end` for each.
     pub async fn get_expired_pending_cancellations(
         &self,
         db: &D1Database,
@@ -99,7 +100,7 @@ impl BillingRepository {
     }
 
     /// Finalize an expired subscription after downgrading the tier.
-    /// Sets status to 'canceled' and clears the pending_cancellation flag.
+    /// Sets status to 'canceled' and clears the `pending_cancellation` flag.
     pub async fn finalize_expired_subscription(
         &self,
         db: &D1Database,
@@ -139,7 +140,7 @@ impl BillingRepository {
     }
 
     /// Delete expired webhook records (for cleanup cron job).
-    /// Removes all processed_webhooks rows where expires_at < now.
+    /// Removes all `processed_webhooks` rows where `expires_at` < now.
     pub async fn cleanup_expired_webhooks(&self, db: &D1Database) -> Result<()> {
         let now = now_timestamp();
         let stmt = db.prepare(
@@ -372,7 +373,7 @@ impl BillingRepository {
         Ok(result.and_then(|v| v["count"].as_f64()).unwrap_or(0.0) as i64)
     }
 
-    /// Reset a billing account to free tier: delete all subscriptions and clear provider_customer_id.
+    /// Reset a billing account to free tier: delete all subscriptions and clear `provider_customer_id`.
     pub async fn reset_to_free(&self, db: &D1Database, billing_account_id: &str) -> Result<()> {
         db.prepare("DELETE FROM subscriptions WHERE billing_account_id = ?1")
             .bind(&[billing_account_id.into()])?
@@ -429,7 +430,7 @@ impl BillingRepository {
         Ok(())
     }
 
-    /// Look up a billing_account_id by provider customer ID (fallback for webhooks).
+    /// Look up a `billing_account_id` by provider customer ID (fallback for webhooks).
     pub async fn get_id_by_provider_customer(
         &self,
         db: &D1Database,
@@ -440,7 +441,7 @@ impl BillingRepository {
             .bind(&[provider_customer_id.into()])?
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result.and_then(|v| v["id"].as_str().map(|s| s.to_string())))
+        Ok(result.and_then(|v| v["id"].as_str().map(std::string::ToString::to_string)))
     }
 
     /// Get billing account ID for an organization.
@@ -451,7 +452,11 @@ impl BillingRepository {
             .bind(&[org_id.into()])?
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result.and_then(|v| v["billing_account_id"].as_str().map(|s| s.to_string())))
+        Ok(result.and_then(|v| {
+            v["billing_account_id"]
+                .as_str()
+                .map(std::string::ToString::to_string)
+        }))
     }
 
     /// Get the current active subscription for a billing account.
@@ -498,7 +503,7 @@ impl BillingRepository {
         now: i64,
     ) -> Result<()> {
         let sub_id = format!("sub_{}", crate::utils::generate_short_code_with_length(16));
-        let cancel_flag: i64 = if cancel_at_period_end { 1 } else { 0 };
+        let cancel_flag: i64 = i64::from(cancel_at_period_end);
         db.prepare(
             "INSERT INTO subscriptions (
                id, billing_account_id, status, plan, interval,
@@ -532,9 +537,7 @@ impl BillingRepository {
             provider_price_id.into(),
             (current_period_start as f64).into(),
             (current_period_end as f64).into(),
-            ends_at
-                .map(|v| (v as f64).into())
-                .unwrap_or(JsValue::from_str("")),
+            ends_at.map_or_else(|| JsValue::from_str(""), |v| (v as f64).into()),
             (cancel_flag as f64).into(),
             (amount_cents.unwrap_or(0) as f64).into(),
             currency.into(),
@@ -564,7 +567,7 @@ impl BillingRepository {
         Ok(())
     }
 
-    /// Set subscription as pending cancellation (cancel_at_period_end = true).
+    /// Set subscription as pending cancellation (`cancel_at_period_end` = true).
     pub async fn set_subscription_pending_cancellation(
         &self,
         db: &D1Database,
@@ -655,7 +658,7 @@ impl BillingRepository {
     ) -> Result<()> {
         let now = now_timestamp();
         let expires_at = now + ttl_seconds;
-        let record_id = format!("{}_{}_{}", provider, webhook_id, now);
+        let record_id = format!("{provider}_{webhook_id}_{now}");
         db.prepare(
             "INSERT INTO processed_webhooks
              (id, provider, webhook_id, event_type, processed_at, expires_at)
@@ -691,7 +694,7 @@ impl BillingRepository {
 
         if let Some(search_term) = search {
             where_clauses.push("u.email LIKE ?");
-            bind_values.push(format!("%{}%", search_term).into());
+            bind_values.push(format!("%{search_term}%").into());
         }
         if let Some(tier) = tier_filter {
             where_clauses.push("ba.tier = ?");
@@ -708,8 +711,7 @@ impl BillingRepository {
             "SELECT COUNT(DISTINCT ba.id) as count
              FROM billing_accounts ba
              LEFT JOIN users u ON u.id = ba.owner_user_id
-             {}",
-            where_sql
+             {where_sql}"
         );
         let count_result = if bind_values.is_empty() {
             db.prepare(&count_sql)
@@ -741,11 +743,10 @@ impl BillingRepository {
              LEFT JOIN organizations o ON o.billing_account_id = ba.id
              LEFT JOIN org_members om ON om.org_id = o.id
              LEFT JOIN monthly_counters mc ON mc.billing_account_id = ba.id AND mc.year_month = ?
-             {}
+             {where_sql}
              GROUP BY ba.id
              ORDER BY ba.created_at DESC
-             LIMIT ? OFFSET ?",
-            where_sql
+             LIMIT ? OFFSET ?"
         );
 
         let rows = db
@@ -762,7 +763,9 @@ impl BillingRepository {
                     id: row["id"].as_str()?.to_string(),
                     owner_user_id: row["owner_user_id"].as_str()?.to_string(),
                     owner_email: row["owner_email"].as_str()?.to_string(),
-                    owner_name: row["owner_name"].as_str().map(|s| s.to_string()),
+                    owner_name: row["owner_name"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
                     tier: row["tier"].as_str()?.to_string(),
                     org_count: row["org_count"].as_f64()? as i64,
                     total_members: row["total_members"].as_f64()? as i64,
@@ -781,19 +784,17 @@ impl BillingRepository {
         db: &D1Database,
         billing_account_id: &str,
     ) -> Result<Option<BillingAccountDetails>> {
-        let account = match self.get_by_id(db, billing_account_id).await? {
-            Some(acc) => acc,
-            None => return Ok(None),
+        let Some(account) = self.get_by_id(db, billing_account_id).await? else {
+            return Ok(None);
         };
 
-        let owner = match db
+        let Some(owner) = db
             .prepare("SELECT * FROM users WHERE id = ?1")
             .bind(&[account.owner_user_id.clone().into()])?
             .first::<User>(None)
             .await?
-        {
-            Some(u) => u,
-            None => return Ok(None),
+        else {
+            return Ok(None);
         };
 
         let orgs_rows = db
@@ -880,7 +881,7 @@ impl BillingRepository {
             .filter_map(|row| {
                 Some(BillingAccountMember {
                     id: row["id"].as_str()?.to_string(),
-                    name: row["name"].as_str().map(|s| s.to_string()),
+                    name: row["name"].as_str().map(std::string::ToString::to_string),
                     email: row["email"].as_str()?.to_string(),
                 })
             })

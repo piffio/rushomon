@@ -2,7 +2,7 @@
 //! Lightweight implementation without external crates for sub-millisecond detection.
 
 /// Represents the type of device based on User-Agent analysis.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceType {
     /// iOS devices (iPhone, iPad, iPod)
     IOS,
@@ -16,12 +16,13 @@ pub enum DeviceType {
 
 impl DeviceType {
     /// Returns a string representation of the device type.
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
         match self {
-            DeviceType::IOS => "ios",
-            DeviceType::Android => "android",
-            DeviceType::Desktop => "desktop",
-            DeviceType::Other => "other",
+            Self::IOS => "ios",
+            Self::Android => "android",
+            Self::Desktop => "desktop",
+            Self::Other => "other",
         }
     }
 }
@@ -30,6 +31,7 @@ impl DeviceType {
 ///
 /// Detection order matters - more specific patterns are checked first.
 /// This implementation prioritizes accuracy for the most common device types.
+#[must_use]
 pub fn detect_device(user_agent: &str) -> DeviceType {
     let ua = user_agent.to_lowercase();
 

@@ -6,11 +6,16 @@ use crate::utils::validate_and_normalize_tags;
 use crate::utils::{now_timestamp, validate_url};
 use serde_json::json;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 fn json_error(message: &str, status: u16) -> Response {
-    Response::from_json(&json!({ "error": message }))
-        .unwrap()
+    let body = json!({ "error": message });
+    Response::from_json(&body)
+        .unwrap_or_else(|_| {
+            Response::builder()
+                .with_status(status)
+                .fixed(body.to_string().into_bytes())
+        })
         .with_status(status)
 }
 
@@ -42,7 +47,7 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     };
 
     let link_id = match ctx.param("id") {
-        Some(id) => id.to_string(),
+        Some(id) => id.clone(),
         None => return Ok(json_error("Missing link ID", 400)),
     };
 
@@ -53,7 +58,7 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
 
     if let Some(url) = &update_req.destination_url {
         if let Err(e) = validate_url(url) {
-            return Ok(json_error(&format!("Invalid URL: {}", e), 400));
+            return Ok(json_error(&format!("Invalid URL: {e}"), 400));
         }
 
         let db = ctx.env.get_binding::<D1Database>("rushomon")?;
@@ -105,8 +110,7 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     let wants_utm_or_forward = update_req
         .utm_params
         .as_ref()
-        .map(|u| !u.is_empty())
-        .unwrap_or(false)
+        .is_some_and(|u| !u.is_empty())
         || update_req.forward_query_params.is_some();
     let wants_device_routing = update_req.ios_url.is_some()
         || update_req.android_url.is_some()
@@ -133,8 +137,7 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     if wants_device_routing {
         let allow_device_routing = tier
             .as_ref()
-            .map(|t| t.limits().allow_device_routing)
-            .unwrap_or(false);
+            .is_some_and(|t| t.limits().allow_device_routing);
         if !allow_device_routing {
             return Ok(json_error(
                 "Device-based routing is available on Business tier and above.",
@@ -143,14 +146,13 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         }
     }
 
-    let mut normalized_tags = None;
-    if let Some(ref tags) = update_req.tags {
+    let normalized_tags = if let Some(ref tags) = update_req.tags {
         let tags = match validate_and_normalize_tags(tags) {
             Ok(t) => t,
             Err(e) => return Ok(json_error(&e.to_string(), 400)),
         };
 
-        let tier_limits = tier.as_ref().map(|t| t.limits());
+        let tier_limits = tier.as_ref().map(|tier| tier.limits());
         if let Some(ref limits) = tier_limits
             && let Some(max_tags) = limits.max_tags
         {
@@ -164,8 +166,10 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
             }
         }
 
-        normalized_tags = Some(tags);
-    }
+        Some(tags)
+    } else {
+        None
+    };
 
     let kv = ctx.kv("URL_MAPPINGS")?;
 

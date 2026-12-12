@@ -2,8 +2,8 @@
 ///
 /// Handles all database operations related to system settings.
 use std::collections::HashMap;
+use worker::Result;
 use worker::d1::D1Database;
-use worker::*;
 
 /// Repository for settings operations
 #[derive(Default)]
@@ -11,7 +11,7 @@ pub struct SettingsRepository;
 
 impl SettingsRepository {
     /// Create a new settings repository instance
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -23,13 +23,10 @@ impl SettingsRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(val["value"].as_str().map(|s| s.to_string())),
-            None => Ok(None),
-        }
+        Ok(result.and_then(|val| val["value"].as_str().map(std::string::ToString::to_string)))
     }
 
-    /// Get all settings as a HashMap
+    /// Get all settings as a `HashMap`
     pub async fn get_all_settings(&self, db: &D1Database) -> Result<HashMap<String, String>> {
         let stmt = db.prepare("SELECT key, value FROM settings");
         let results = stmt.all().await?;

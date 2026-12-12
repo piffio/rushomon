@@ -19,7 +19,7 @@ pub struct User {
     pub org_id: String,
     #[schema(example = "member")]
     pub role: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suspended_at: Option<i64>,

@@ -1,8 +1,8 @@
 /// Org invitation handlers
 ///
 /// POST /api/orgs/{id}/invitations - Create invitation
-/// DELETE /api/orgs/{id}/invitations/{invitation_id} - Revoke invitation
-/// POST /api/orgs/{id}/invitations/{invitation_id}/resend - Resend invitation
+/// DELETE /`api/orgs/{id}/invitations/{invitation_id`} - Revoke invitation
+/// POST /`api/orgs/{id}/invitations/{invitation_id}/resend` - Resend invitation
 /// GET /api/invite/{token} - Get invite info (public)
 /// POST /api/invite/{token}/accept - Accept invite
 use crate::auth;
@@ -11,7 +11,7 @@ use crate::services::OrgService;
 use crate::utils::email::send_org_invitation;
 use crate::utils::{AppError, get_frontend_url};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext, console_log};
 
 async fn require_owner_or_admin(
     repo: &OrgRepository,
@@ -50,7 +50,7 @@ async fn require_owner_or_admin(
 pub async fn handle_create_invitation(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_create_invitation(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_create_invitation(
@@ -61,7 +61,7 @@ async fn inner_create_invitation(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = OrgRepository::new();
     require_owner_or_admin(&repo, &db, &org_id, &user_ctx.user_id).await?;
@@ -161,7 +161,7 @@ async fn inner_create_invitation(
 pub async fn handle_revoke_invitation(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_revoke_invitation(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_revoke_invitation(
@@ -172,11 +172,11 @@ async fn inner_revoke_invitation(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let invitation_id = ctx
         .param("invitation_id")
         .ok_or_else(|| AppError::BadRequest("Missing invitation_id".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = OrgRepository::new();
     require_owner_or_admin(&repo, &db, &org_id, &user_ctx.user_id).await?;
@@ -217,7 +217,7 @@ async fn inner_revoke_invitation(
 pub async fn handle_resend_invitation(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_resend_invitation(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_resend_invitation(
@@ -228,11 +228,11 @@ async fn inner_resend_invitation(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let invitation_id = ctx
         .param("invitation_id")
         .ok_or_else(|| AppError::BadRequest("Missing invitation_id".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = OrgRepository::new();
     let user_repo = UserRepository::new();
@@ -310,16 +310,13 @@ pub async fn handle_get_invite_info(_req: Request, ctx: RouteContext<()>) -> Res
     let token = ctx
         .param("token")
         .ok_or_else(|| Error::RustError("Missing token".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = OrgRepository::new();
     let user_repo = UserRepository::new();
 
-    let invitation = match repo.get_invitation_by_token(&db, &token).await? {
-        Some(inv) => inv,
-        None => {
-            return Response::from_json(&serde_json::json!({"valid":false,"reason":"not_found"}));
-        }
+    let Some(invitation) = repo.get_invitation_by_token(&db, &token).await? else {
+        return Response::from_json(&serde_json::json!({"valid":false,"reason":"not_found"}));
     };
     let now = crate::utils::now_timestamp();
     if invitation.accepted_at.is_some() {
@@ -371,7 +368,7 @@ pub async fn handle_get_invite_info(_req: Request, ctx: RouteContext<()>) -> Res
 pub async fn handle_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_accept_invite(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -379,7 +376,7 @@ async fn inner_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Resp
     let token = ctx
         .param("token")
         .ok_or_else(|| AppError::BadRequest("Missing token".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = OrgRepository::new();
     let user_repo = UserRepository::new();
@@ -434,7 +431,7 @@ async fn inner_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Resp
     }
     repo.accept_invitation(&db, &token).await?;
 
-    let _org = repo
+    let org = repo
         .get_by_id(&db, &invitation.org_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Organization not found".to_string()))?;
@@ -459,8 +456,7 @@ async fn inner_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Resp
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
     let scheme = if domain.starts_with("localhost") {
         "http"
     } else {
@@ -468,12 +464,12 @@ async fn inner_accept_invite(req: Request, ctx: RouteContext<()>) -> Result<Resp
     };
     let access_cookie = auth::session::create_access_cookie_with_scheme(&new_access_token, scheme);
 
-    let tier = OrgService::new().get_org_tier(&db, &_org).await;
+    let tier = OrgService::new().get_org_tier(&db, &org).await;
 
     let mut response = Response::from_json(&serde_json::json!({
         "org": {
-            "id": _org.id,
-            "name": _org.name,
+            "id": org.id,
+            "name": org.name,
             "tier": tier.as_str(),
             "role": invitation.role,
         },

@@ -1,7 +1,7 @@
 use crate::models::{PaginatedResponse, PaginationMeta};
 use crate::services::LinkService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -29,7 +29,7 @@ use worker::*;
 pub async fn handle_list_links(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list_links(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list_links(
@@ -41,7 +41,7 @@ async fn inner_list_links(
 
     let url = req
         .url()
-        .map_err(|e| crate::utils::AppError::Internal(format!("Invalid URL: {}", e)))?;
+        .map_err(|e| crate::utils::AppError::Internal(format!("Invalid URL: {e}")))?;
     let query = url.query().unwrap_or("");
 
     let page: i64 = query
@@ -80,11 +80,10 @@ async fn inner_list_links(
         .split('&')
         .find(|s| s.starts_with("sort="))
         .and_then(|s| s.split('=').nth(1))
-        .map(|s| match s {
+        .map_or("created", |s| match s {
             "clicks" | "updated" | "title" | "code" => s,
             _ => "created",
-        })
-        .unwrap_or("created");
+        });
 
     let tags_filter: Vec<String> = query
         .split('&')
@@ -96,13 +95,12 @@ async fn inner_list_links(
                 .unwrap_or_default()
                 .into_owned()
         })
-        .map(|s| {
+        .map_or_default(|s| {
             s.split(',')
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     let tags_filter_opt: Option<&[String]> = if tags_filter.is_empty() {
         None

@@ -1,6 +1,6 @@
 use crate::services::LinkService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     delete,
@@ -24,7 +24,7 @@ use worker::*;
 pub async fn handle_delete_link(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_delete_link(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_delete_link(

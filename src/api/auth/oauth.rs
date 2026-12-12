@@ -7,7 +7,7 @@ use crate::auth;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
 use crate::services::OAuthService;
 use crate::utils::{get_client_ip, get_frontend_url, hash_ip};
-use worker::*;
+use worker::{Error, Headers, Request, Response, Result, RouteContext, console_log};
 
 /// Helper function to extract query parameters
 fn extract_query_param(query: &str, name: &str) -> Result<String> {
@@ -23,7 +23,7 @@ fn extract_query_param(query: &str, name: &str) -> Result<String> {
                 None
             }
         })
-        .ok_or_else(|| Error::RustError(format!("Missing {} parameter", name)))
+        .ok_or_else(|| Error::RustError(format!("Missing {name} parameter")))
 }
 
 #[utoipa::path(
@@ -197,10 +197,10 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
         Ok(result) => result,
         Err(e) => {
             // Check if signups are disabled
-            let error_msg = format!("{:?}", e);
+            let error_msg = format!("{e:?}");
             if error_msg.contains("SIGNUPS_DISABLED") {
                 let frontend_url = get_frontend_url(&ctx.env);
-                let redirect_url = format!("{}/?error=signups_disabled", frontend_url);
+                let redirect_url = format!("{frontend_url}/?error=signups_disabled");
                 let headers = Headers::new();
                 headers.set("Location", &redirect_url)?;
                 return Ok(Response::empty()?.with_status(302).with_headers(headers));
@@ -209,7 +209,7 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
             // Check if email is already used by different provider
             if error_msg.contains("EMAIL_ALREADY_USED") {
                 let frontend_url = get_frontend_url(&ctx.env);
-                let redirect_url = format!("{}/login?error=email_already_used", frontend_url);
+                let redirect_url = format!("{frontend_url}/login?error=email_already_used");
                 let headers = Headers::new();
                 headers.set("Location", &redirect_url)?;
                 return Ok(Response::empty()?.with_status(302).with_headers(headers));
@@ -245,8 +245,7 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
 
     let scheme = if domain.starts_with("localhost") {
         "http"
@@ -262,11 +261,10 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
 
     // Redirect to frontend WITHOUT token in URL (cookies set automatically)
     // Use stored redirect from OAuth state if present, otherwise default to auth callback
-    let redirect_url = if let Some(redirect_path) = result.redirect {
-        format!("{}{}", frontend_url, redirect_path)
-    } else {
-        format!("{}/auth/callback", frontend_url)
-    };
+    let redirect_url = result.redirect.map_or_else(
+        || format!("{frontend_url}/auth/callback"),
+        |redirect_path| format!("{frontend_url}{redirect_path}"),
+    );
 
     // Build redirect response with both cookies
     let headers = Headers::new();

@@ -1,7 +1,11 @@
 /// URL utilities
-use worker::*;
+use worker::{Error, Result};
 
 /// Extract a query parameter from a query string
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn extract_query_param(query: &str, name: &str) -> Result<String> {
     query
         .split('&')
@@ -15,5 +19,5 @@ pub fn extract_query_param(query: &str, name: &str) -> Result<String> {
                 None
             }
         })
-        .ok_or_else(|| Error::RustError(format!("Missing {} parameter", name)))
+        .ok_or_else(|| Error::RustError(format!("Missing {name} parameter")))
 }

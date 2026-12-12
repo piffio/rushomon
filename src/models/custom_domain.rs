@@ -16,7 +16,7 @@ pub const SSL_STATUS_FAILED: &str = "failed";
 
 /// A custom domain registered to an organization.
 ///
-/// SSL certificates and domain verification are managed via Cloudflare for SaaS.
+/// SSL certificates and domain verification are managed via Cloudflare for `SaaS`.
 /// Once a domain is `active`, redirects on that hostname use KV key `{hostname}:{short_code}`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CustomDomain {
@@ -29,12 +29,12 @@ pub struct CustomDomain {
     /// "pending" | "active" | "failed"
     #[schema(example = "pending")]
     pub status: String,
-    /// Cloudflare for SaaS custom hostname record ID
+    /// Cloudflare for `SaaS` custom hostname record ID
     pub cf_hostname_id: Option<String>,
     /// SSL certificate status ("pending" | "active" | "failed")
     #[schema(example = "pending")]
     pub ssl_status: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
     pub verified_at: Option<i64>,
 }

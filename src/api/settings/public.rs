@@ -4,7 +4,7 @@
 /// including founder pricing status, active discount amounts, and
 /// minimum short code lengths.
 use crate::services::SettingsService;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,

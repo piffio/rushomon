@@ -2,14 +2,14 @@
 ///
 /// When a link is created, updated, or deleted, we must also update KV
 /// for every active custom domain on the same org, using the key format:
-///   {hostname}:{short_code}
+///   `{hostname}:{short_code}`
 use crate::models::LinkMapping;
 use crate::repositories::CustomDomainRepository;
 use worker::Result;
 use worker::d1::D1Database;
 use worker::kv::KvStore;
 
-/// Sync KV entries for all active custom domains on an org for a specific short_code.
+/// Sync KV entries for all active custom domains on an org for a specific `short_code`.
 ///
 /// - `mapping = Some(m)` → write (or overwrite) the `{hostname}:{short_code}` key
 /// - `mapping = None`    → delete the `{hostname}:{short_code}` key (link deleted/disabled)

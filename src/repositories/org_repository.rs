@@ -13,7 +13,7 @@ use worker::d1::D1Database;
 pub struct OrgRepository;
 
 impl OrgRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -40,7 +40,7 @@ impl OrgRepository {
         billing_account_id: &str,
     ) -> Result<Organization> {
         let org_id = uuid::Uuid::new_v4().to_string();
-        let slug = self.generate_unique_slug(db, org_name).await?;
+        let slug = Self::generate_unique_slug(org_name);
         let now = now_timestamp();
 
         let stmt = db.prepare(
@@ -78,7 +78,7 @@ impl OrgRepository {
         org_name: &str,
     ) -> Result<Organization> {
         let org_id = uuid::Uuid::new_v4().to_string();
-        let slug = self.generate_unique_slug(db, org_name).await?;
+        let slug = Self::generate_unique_slug(org_name);
         let now = now_timestamp();
 
         // Read the default tier from settings
@@ -155,12 +155,12 @@ impl OrgRepository {
             .bind(&[billing_account_id.into()])?
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result.and_then(|v| v["id"].as_str().map(|s| s.to_string())))
+        Ok(result.and_then(|v| v["id"].as_str().map(std::string::ToString::to_string)))
     }
 
     // ─── Org Membership ─────────────────────────────────────────────────────────────
 
-    /// Get all organizations a user belongs to (via org_members junction table)
+    /// Get all organizations a user belongs to (via `org_members` junction table)
     pub async fn get_user_orgs(&self, db: &D1Database, user_id: &str) -> Result<Vec<OrgWithRole>> {
         let stmt = db.prepare(
             "SELECT o.id, o.name, m.role, m.joined_at
@@ -188,7 +188,7 @@ impl OrgRepository {
     }
 
     /// Get the membership record for a specific user in a specific org
-    /// Falls back to users.org_id ownership check and auto-inserts the row to self-heal
+    /// Falls back to `users.org_id` ownership check and auto-inserts the row to self-heal
     pub async fn get_member(
         &self,
         db: &D1Database,
@@ -265,8 +265,10 @@ impl OrgRepository {
                 Some(OrgMemberWithUser {
                     user_id: row["user_id"].as_str()?.to_string(),
                     email: row["email"].as_str()?.to_string(),
-                    name: row["name"].as_str().map(|s| s.to_string()),
-                    avatar_url: row["avatar_url"].as_str().map(|s| s.to_string()),
+                    name: row["name"].as_str().map(std::string::ToString::to_string),
+                    avatar_url: row["avatar_url"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
                     role: row["role"].as_str()?.to_string(),
                     joined_at: row["joined_at"].as_f64()? as i64,
                 })
@@ -489,7 +491,7 @@ impl OrgRepository {
 
     // ─── Org Settings ─────────────────────────────────────────────────────────────
 
-    /// Get the org-level forward_query_params default setting (0 or 1)
+    /// Get the org-level `forward_query_params` default setting (0 or 1)
     pub async fn get_forward_query_params(&self, db: &D1Database, org_id: &str) -> Result<bool> {
         let stmt = db.prepare(
             "SELECT COALESCE(forward_query_params, 0) as forward_query_params
@@ -502,11 +504,10 @@ impl OrgRepository {
             .await?;
         Ok(result
             .and_then(|r| r["forward_query_params"].as_f64())
-            .map(|v| v != 0.0)
-            .unwrap_or(false))
+            .is_some_and(|v| v != 0.0))
     }
 
-    /// Update the org-level forward_query_params default
+    /// Update the org-level `forward_query_params` default
     pub async fn set_forward_query_params(
         &self,
         db: &D1Database,
@@ -514,14 +515,14 @@ impl OrgRepository {
         forward: bool,
     ) -> Result<()> {
         let stmt = db.prepare("UPDATE organizations SET forward_query_params = ?1 WHERE id = ?2");
-        let value: i64 = if forward { 1 } else { 0 };
+        let value: i64 = i64::from(forward);
         stmt.bind(&[(value as f64).into(), org_id.into()])?
             .run()
             .await?;
         Ok(())
     }
 
-    /// Get the org-level exclude_ambiguous_chars setting
+    /// Get the org-level `exclude_ambiguous_chars` setting
     pub async fn get_exclude_ambiguous_chars(&self, db: &D1Database, org_id: &str) -> Result<bool> {
         let stmt = db.prepare(
             "SELECT COALESCE(exclude_ambiguous_chars, 0) as exclude_ambiguous_chars
@@ -534,11 +535,10 @@ impl OrgRepository {
             .await?;
         Ok(result
             .and_then(|r| r["exclude_ambiguous_chars"].as_f64())
-            .map(|v| v != 0.0)
-            .unwrap_or(false))
+            .is_some_and(|v| v != 0.0))
     }
 
-    /// Update the org-level exclude_ambiguous_chars setting
+    /// Update the org-level `exclude_ambiguous_chars` setting
     pub async fn set_exclude_ambiguous_chars(
         &self,
         db: &D1Database,
@@ -547,24 +547,24 @@ impl OrgRepository {
     ) -> Result<()> {
         let stmt =
             db.prepare("UPDATE organizations SET exclude_ambiguous_chars = ?1 WHERE id = ?2");
-        let value: i64 = if exclude { 1 } else { 0 };
+        let value: i64 = i64::from(exclude);
         stmt.bind(&[(value as f64).into(), org_id.into()])?
             .run()
             .await?;
         Ok(())
     }
 
-    /// Get the org logo_url (nullable)
+    /// Get the org `logo_url` (nullable)
     pub async fn get_logo_url(&self, db: &D1Database, org_id: &str) -> Result<Option<String>> {
         let stmt = db.prepare("SELECT logo_url FROM organizations WHERE id = ?1");
         let result = stmt
             .bind(&[org_id.into()])?
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result.and_then(|r| r["logo_url"].as_str().map(|s| s.to_string())))
+        Ok(result.and_then(|r| r["logo_url"].as_str().map(std::string::ToString::to_string)))
     }
 
-    /// Set (or clear) the org logo_url
+    /// Set (or clear) the org `logo_url`
     pub async fn set_logo_url(
         &self,
         db: &D1Database,
@@ -573,9 +573,7 @@ impl OrgRepository {
     ) -> Result<()> {
         let stmt = db.prepare("UPDATE organizations SET logo_url = ?1 WHERE id = ?2");
         stmt.bind(&[
-            logo_url
-                .map(|s| s.into())
-                .unwrap_or(wasm_bindgen::JsValue::NULL),
+            logo_url.map_or(wasm_bindgen::JsValue::NULL, std::convert::Into::into),
             org_id.into(),
         ])?
         .run()
@@ -604,7 +602,7 @@ impl OrgRepository {
         let link_ids: Vec<String> = results
             .results::<serde_json::Value>()?
             .into_iter()
-            .filter_map(|v| v["id"].as_str().map(|s| s.to_string()))
+            .filter_map(|v| v["id"].as_str().map(std::string::ToString::to_string))
             .collect();
 
         Ok(link_ids)
@@ -656,7 +654,7 @@ impl OrgRepository {
 
     /// Generate a unique slug for an organization name
     /// Always adds random 5-character suffix for consistency and collision prevention
-    async fn generate_unique_slug(&self, _db: &D1Database, org_name: &str) -> Result<String> {
+    fn generate_unique_slug(org_name: &str) -> String {
         // Generate base slug using existing logic
         let base_slug = org_name
             .to_lowercase()
@@ -668,9 +666,9 @@ impl OrgRepository {
         let uuid_str = uuid::Uuid::new_v4().to_string().replace('-', "");
         let random_suffix = &uuid_str[..5];
 
-        let slug = format!("{}-{}", base_slug, random_suffix);
+        let slug = format!("{base_slug}-{random_suffix}");
 
-        Ok(slug)
+        slug
     }
 }
 

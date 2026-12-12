@@ -82,7 +82,7 @@ pub struct LinkReportQueryResult {
 pub struct ReportRepository;
 
 impl ReportRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -107,8 +107,8 @@ impl ReportRepository {
             id.clone().into(),
             link_id.into(),
             reason.into(),
-            reporter_user_id.map(|s| s.into()).unwrap_or(JsValue::NULL),
-            reporter_email.map(|s| s.into()).unwrap_or(JsValue::NULL),
+            reporter_user_id.map_or(JsValue::NULL, std::convert::Into::into),
+            reporter_email.map_or(JsValue::NULL, std::convert::Into::into),
             "pending".into(),
             (now as f64).into(),
         ])?
@@ -126,14 +126,10 @@ impl ReportRepository {
              FROM link_reports WHERE id = ?1",
         );
 
-        match stmt
-            .bind(&[report_id.into()])?
+        stmt.bind(&[report_id.into()])?
             .first::<LinkReport>(None)
             .await?
-        {
-            Some(r) => Ok(r),
-            None => Err(worker::Error::RustError("Report not found".to_string())),
-        }
+            .ok_or_else(|| worker::Error::RustError("Report not found".to_string()))
     }
 
     /// Return a paginated list of reports with joined link and user info.
@@ -202,12 +198,16 @@ impl ReportRepository {
 
         let query_results: Vec<LinkReportQueryResult> = if let Some(filter) = status_filter {
             db.prepare(&reports_query)
-                .bind(&[filter.into(), (limit as f64).into(), (offset as f64).into()])?
+                .bind(&[
+                    filter.into(),
+                    f64::from(limit).into(),
+                    f64::from(offset).into(),
+                ])?
                 .all()
                 .await?
         } else {
             db.prepare(&reports_query)
-                .bind(&[(limit as f64).into(), (offset as f64).into()])?
+                .bind(&[f64::from(limit).into(), f64::from(offset).into()])?
                 .all()
                 .await?
         }
@@ -275,7 +275,7 @@ impl ReportRepository {
         );
         stmt.bind(&[
             status.into(),
-            admin_notes.map(|s| s.into()).unwrap_or(JsValue::NULL),
+            admin_notes.map_or(JsValue::NULL, std::convert::Into::into),
             admin_user_id.into(),
             (now as f64).into(),
             report_id.into(),

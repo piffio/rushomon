@@ -14,20 +14,25 @@ pub enum AuthError {
 }
 
 impl AuthError {
+    #[must_use]
     pub fn into_response(self) -> Response {
-        match self {
-            AuthError::Unauthorized(msg) => Response::error(msg, 401)
-                .unwrap_or_else(|_| Response::error("Unauthorized", 401).unwrap()),
-            AuthError::Forbidden(msg) => Response::error(msg, 403)
-                .unwrap_or_else(|_| Response::error("Forbidden", 403).unwrap()),
-            AuthError::InternalError(msg) => Response::error(msg, 500)
-                .unwrap_or_else(|_| Response::error("Internal Server Error", 500).unwrap()),
-        }
+        let (message, status) = match self {
+            Self::Unauthorized(msg) => (msg, 401),
+            Self::Forbidden(msg) => (msg, 403),
+            Self::InternalError(msg) => (msg, 500),
+        };
+        Response::builder()
+            .with_status(status)
+            .fixed(message.into_bytes())
     }
 }
 
 /// Checks that the authenticated user has instance-level admin role.
-/// Returns Err(AuthError::Forbidden) if the user is not an admin.
+/// Returns `Err(AuthError::Forbidden)` if the user is not an admin.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn require_admin(user_ctx: &UserContext) -> Result<(), AuthError> {
     if user_ctx.role == "admin" {
         Ok(())
@@ -40,9 +45,13 @@ pub fn require_admin(user_ctx: &UserContext) -> Result<(), AuthError> {
 /// Returns Ok(UserContext) on success, or Err(AuthError) which can be converted to a proper HTTP response
 ///
 /// Supports three authentication methods (in priority order):
-/// 1. Cookie: rushomon_access=<token> (NEW - httpOnly access token cookie)
+/// 1. Cookie: `rushomon_access`=<token> (NEW - httpOnly access token cookie)
 /// 2. Authorization: Bearer <token> header (backward compatible for cross-domain)
-/// 3. Cookie: rushomon_session=<token> (legacy - backward compatible)
+/// 3. Cookie: `rushomon_session`=<token> (legacy - backward compatible)
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn authenticate_request(
     req: &Request,
     ctx: &RouteContext<()>,
@@ -56,15 +65,17 @@ pub async fn authenticate_request(
     };
 
     // Fallback to Authorization header (backward compatible)
-    let jwt = if let Some(token) = jwt {
-        Some(token)
-    } else if let Ok(Some(auth_header)) = req.headers().get("Authorization") {
-        auth_header
-            .strip_prefix("Bearer ")
-            .map(|token| token.to_string())
-    } else {
-        None
-    };
+    let jwt = jwt.or_else(|| {
+        req.headers()
+            .get("Authorization")
+            .ok()
+            .flatten()
+            .and_then(|auth_header| {
+                auth_header
+                    .strip_prefix("Bearer ")
+                    .map(std::string::ToString::to_string)
+            })
+    });
 
     // Fallback to legacy session cookie (backward compatible)
     let jwt = if let Some(token) = jwt {
@@ -199,8 +210,7 @@ pub async fn authenticate_request(
             // Caller specified a target org — validate it's in the allowed list.
             if !allowed_orgs.contains(&header_org) {
                 return Err(AuthError::Forbidden(format!(
-                    "This API key is not authorized to act on behalf of organization '{}'",
-                    header_org
+                    "This API key is not authorized to act on behalf of organization '{header_org}'"
                 )));
             }
             header_org

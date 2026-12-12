@@ -9,7 +9,7 @@ use worker::{Request, Response, Result, RouteContext};
 pub struct OAuthService;
 
 impl OAuthService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -26,7 +26,7 @@ impl OAuthService {
             return Response::error("GitHub OAuth is not configured", 404);
         }
 
-        let redirect_uri = self.oauth_redirect_uri(ctx)?;
+        let redirect_uri = Self::oauth_redirect_uri(ctx)?;
         initiate_oauth(req, &kv, provider, &redirect_uri, &ctx.env).await
     }
 
@@ -43,7 +43,7 @@ impl OAuthService {
             return Response::error("Google OAuth is not configured", 404);
         }
 
-        let redirect_uri = self.oauth_redirect_uri(ctx)?;
+        let redirect_uri = Self::oauth_redirect_uri(ctx)?;
         initiate_oauth(req, &kv, provider, &redirect_uri, &ctx.env).await
     }
 
@@ -72,14 +72,14 @@ impl OAuthService {
     }
 
     /// Generate OAuth redirect URI for the current environment
-    fn oauth_redirect_uri(&self, ctx: &RouteContext<()>) -> Result<String> {
+    fn oauth_redirect_uri(ctx: &RouteContext<()>) -> Result<String> {
         let domain = ctx.env.var("DOMAIN")?.to_string();
         let scheme = if domain.starts_with("localhost") {
             "http"
         } else {
             "https"
         };
-        Ok(format!("{}://{}/api/auth/callback", scheme, domain))
+        Ok(format!("{scheme}://{domain}/api/auth/callback"))
     }
 }
 

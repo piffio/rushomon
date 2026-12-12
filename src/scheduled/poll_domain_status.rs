@@ -1,4 +1,4 @@
-//! Scheduled job: poll Cloudflare for SaaS to update pending domain statuses.
+//! Scheduled job: poll Cloudflare for `SaaS` to update pending domain statuses.
 //!
 //! Runs every 15 minutes and checks all `pending` custom domains against the
 //! Cloudflare API. Domains that become `active` get their KV entries synced.
@@ -8,7 +8,7 @@ use crate::repositories::CustomDomainRepository;
 use crate::utils::cf_saas;
 use worker::d1::D1Database;
 use worker::kv::KvStore;
-use worker::*;
+use worker::{Env, console_error, console_log};
 
 /// Poll all pending custom domains and update their statuses.
 /// Returns the number of domains processed and the number of status changes.
@@ -17,7 +17,7 @@ pub async fn run(db: &D1Database, kv: &KvStore, env: &Env) -> (usize, usize) {
 }
 
 /// Poll all pending custom domains and update their statuses.
-/// Returns (domains_processed, status_changes).
+/// Returns (`domains_processed`, `status_changes`).
 pub async fn poll_pending_domains(db: &D1Database, kv: &KvStore, env: &Env) -> (usize, usize) {
     let repo = CustomDomainRepository::new();
 
@@ -37,11 +37,8 @@ pub async fn poll_pending_domains(db: &D1Database, kv: &KvStore, env: &Env) -> (
     let mut changes = 0;
 
     for domain in &pending {
-        let cf_id = match domain.cf_hostname_id.as_deref() {
-            Some(id) => id,
-            None => {
-                continue;
-            }
+        let Some(cf_id) = domain.cf_hostname_id.as_deref() else {
+            continue;
         };
 
         let cf_result = match cf_saas::get_custom_hostname(env, cf_id).await {
@@ -56,14 +53,13 @@ pub async fn poll_pending_domains(db: &D1Database, kv: &KvStore, env: &Env) -> (
             }
         };
 
-        let new_status = match &cf_result {
-            Some(cf) => match cf.status.as_str() {
+        let new_status = cf_result
+            .as_ref()
+            .map_or("pending", |cf| match cf.status.as_str() {
                 "active" => STATUS_ACTIVE,
                 "pending" | "pending_validation" => "pending",
                 _ => "failed",
-            },
-            None => "pending",
-        };
+            });
 
         if new_status == domain.status.as_str() {
             continue;
@@ -112,7 +108,7 @@ pub async fn poll_pending_domains(db: &D1Database, kv: &KvStore, env: &Env) -> (
     (pending.len(), changes)
 }
 
-/// Write {hostname}:{short_code} KV entries for all active links in an org.
+/// Write `{hostname}:{short_code}` KV entries for all active links in an org.
 async fn backfill_kv_for_domain(
     db: &D1Database,
     kv: &KvStore,
@@ -128,7 +124,7 @@ async fn backfill_kv_for_domain(
         if matches!(link.status, LinkStatus::Active) {
             let resolved_forward = link.forward_query_params.unwrap_or(false);
             let mapping = link.to_mapping(resolved_forward);
-            super::super::kv::links::store_link_mapping_for_domain(
+            crate::kv::links::store_link_mapping_for_domain(
                 kv,
                 hostname,
                 &link.short_code,

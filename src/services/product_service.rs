@@ -5,13 +5,13 @@
 /// - Fetching products for the public pricing page
 use crate::billing::polar::PolarClient;
 use crate::repositories::{ProductRepository, SettingsRepository};
+use worker::Result;
 use worker::d1::D1Database;
-use worker::*;
 
 pub struct ProductService;
 
 impl ProductService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -29,7 +29,7 @@ impl ProductService {
 
     /// Build the public pricing page response from locally cached products.
     /// Reads the configured Polar product IDs from settings and returns
-    /// one entry per product variant (pro_monthly, pro_annual, etc.).
+    /// one entry per product variant (`pro_monthly`, `pro_annual`, etc.).
     pub async fn list_for_pricing(&self, db: &D1Database) -> Result<Vec<serde_json::Value>> {
         let settings = SettingsRepository::new().get_all_settings(db).await?;
         let repo = ProductRepository::new();

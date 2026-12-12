@@ -1,6 +1,11 @@
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::Command;
+
+fn invalid_data(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
 
 fn set_build_info() {
     // Set build timestamp
@@ -9,8 +14,7 @@ fn set_build_info() {
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+        .map_or_else(|| "unknown".to_string(), |s| s.trim().to_string());
 
     // Set git commit
     let git_commit = Command::new("git")
@@ -18,16 +22,12 @@ fn set_build_info() {
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+        .map_or_else(|| "unknown".to_string(), |s| s.trim().to_string());
 
-    println!("cargo:rustc-env=BUILD_TIMESTAMP={}", timestamp);
-    println!("cargo:rustc-env=GIT_COMMIT={}", git_commit);
+    println!("cargo:rustc-env=BUILD_TIMESTAMP={timestamp}");
+    println!("cargo:rustc-env=GIT_COMMIT={git_commit}");
 
-    println!(
-        "🔧 Build info set: timestamp={}, commit={}",
-        timestamp, git_commit
-    );
+    println!("🔧 Build info set: timestamp={timestamp}, commit={git_commit}");
 }
 
 fn generate_openapi_spec() {
@@ -42,7 +42,7 @@ fn generate_openapi_spec() {
     // Create docs/api directory
     let output_dir = Path::new("docs/api");
     if let Err(e) = fs::create_dir_all(output_dir) {
-        println!("cargo:warning=Failed to create docs/api directory: {}", e);
+        println!("cargo:warning=Failed to create docs/api directory: {e}");
         return;
     }
 
@@ -54,15 +54,19 @@ fn generate_openapi_spec() {
     println!("📁 OpenAPI output directory: docs/api");
 }
 
-fn sync_package_json_version(package_json_path: &Path, version: &str, name: &str) {
-    println!("🔄 Syncing version {} to {}", version, name);
+fn sync_package_json_version(
+    package_json_path: &Path,
+    version: &str,
+    name: &str,
+) -> io::Result<()> {
+    println!("🔄 Syncing version {version} to {name}");
 
-    let package_json =
-        fs::read_to_string(package_json_path).unwrap_or_else(|_| panic!("Failed to read {}", name));
+    let package_json = fs::read_to_string(package_json_path)
+        .map_err(|e| io::Error::new(e.kind(), format!("Failed to read {name}: {e}")))?;
 
     // Parse and update version
-    let mut package: serde_json::Value =
-        serde_json::from_str(&package_json).unwrap_or_else(|_| panic!("Failed to parse {}", name));
+    let mut package: serde_json::Value = serde_json::from_str(&package_json)
+        .map_err(|e| invalid_data(format!("Failed to parse {name}: {e}")))?;
 
     if let Some(obj) = package.as_object_mut() {
         obj.insert(
@@ -73,16 +77,17 @@ fn sync_package_json_version(package_json_path: &Path, version: &str, name: &str
 
     // Write back to package.json (trailing newline required by prettier)
     let mut updated_json = serde_json::to_string_pretty(&package)
-        .unwrap_or_else(|_| panic!("Failed to serialize {}", name));
+        .map_err(|e| invalid_data(format!("Failed to serialize {name}: {e}")))?;
     updated_json.push('\n');
 
     fs::write(package_json_path, updated_json)
-        .unwrap_or_else(|_| panic!("Failed to write updated {}", name));
+        .map_err(|e| io::Error::new(e.kind(), format!("Failed to write updated {name}: {e}")))?;
 
-    println!("✅ {} version synchronized to {}", name, version);
+    println!("✅ {name} version synchronized to {version}");
+    Ok(())
 }
 
-fn main() {
+fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=frontend/package.json");
     println!("cargo:rerun-if-changed=docs-site/package.json");
@@ -94,19 +99,22 @@ fn main() {
     generate_openapi_spec();
 
     // Read version from Cargo.toml
-    let cargo_toml = fs::read_to_string("Cargo.toml").expect("Failed to read Cargo.toml");
-    let cargo: toml::Value = toml::from_str(&cargo_toml).expect("Failed to parse Cargo.toml");
+    let cargo_toml = fs::read_to_string("Cargo.toml")
+        .map_err(|e| io::Error::new(e.kind(), format!("Failed to read Cargo.toml: {e}")))?;
+    let cargo: toml::Value = toml::from_str(&cargo_toml)
+        .map_err(|e| invalid_data(format!("Failed to parse Cargo.toml: {e}")))?;
 
     let version = cargo
         .get("package")
         .and_then(|p| p.get("version"))
         .and_then(|v| v.as_str())
-        .expect("Version not found in Cargo.toml");
+        .ok_or_else(|| invalid_data("Version not found in Cargo.toml"))?;
 
     // Sync version to both package.json files
-    sync_package_json_version(Path::new("frontend/package.json"), version, "frontend");
-    sync_package_json_version(Path::new("docs-site/package.json"), version, "docs-site");
+    sync_package_json_version(Path::new("frontend/package.json"), version, "frontend")?;
+    sync_package_json_version(Path::new("docs-site/package.json"), version, "docs-site")?;
 
     // Note: package-lock.json will be updated by running `npm install --package-lock-only`
     // This is handled in the Makefile version-sync target for both frontend and docs-site
+    Ok(())
 }

@@ -1,21 +1,27 @@
-/// Link repository — all SQL operations for the links domain.
-///
-/// Covers:
-/// - User-facing link CRUD (create, list, get, update, delete)
-/// - Admin link listing and KV sync status
-/// - Tag management per link (get, set, delete)
-/// - Analytics event logging and click-count increment
-/// - Export helpers
-/// - Dashboard statistics
-use crate::models::{AnalyticsEvent, Link, link::LinkStatus};
+//! Link repository — all SQL operations for the links domain.
+//!
+//! Covers:
+//! - User-facing link CRUD (create, list, get, update, delete)
+//! - Admin link listing and KV sync status
+//! - Tag management per link (get, set, delete)
+//! - Analytics event logging and click-count increment
+//! - Export helpers
+//! - Dashboard statistics
+
+use crate::models::{
+    AnalyticsEvent, Link,
+    link::{LinkStatus, UtmParams},
+};
 use crate::repositories::OrgRepository;
 use crate::utils::now_timestamp;
 use serde::Serializer;
+use std::fmt::Write as _;
 use wasm_bindgen::JsValue;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Result, wasm_bindgen};
 
 /// Serialize Option<i64> as Option<bool> for JSON responses (0 = false, 1 = true, NULL = None)
+#[allow(clippy::ref_option)]
 pub fn serialize_optional_int_as_bool<S>(
     value: &Option<i64>,
     serializer: S,
@@ -79,7 +85,7 @@ pub struct LinkRepository;
 
 #[allow(dead_code)]
 impl LinkRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -87,7 +93,7 @@ impl LinkRepository {
 
     /// Insert a new link into D1
     pub async fn create(&self, db: &D1Database, link: &Link) -> Result<()> {
-        let utm_json = link.utm_params.as_ref().and_then(|u| u.to_json_string());
+        let utm_json = link.utm_params.as_ref().and_then(UtmParams::to_json_string);
 
         let stmt = db.prepare(
             "INSERT INTO links (id, org_id, short_code, destination_url, title, created_by, created_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain)
@@ -101,36 +107,28 @@ impl LinkRepository {
             link.destination_url.clone().into(),
             link.title
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             link.created_by.clone().into(),
             (link.created_at as f64).into(),
-            link.expires_at
-                .map(|t| (t as f64).into())
-                .unwrap_or(JsValue::NULL),
+            link.expires_at.map_or(JsValue::NULL, |t| (t as f64).into()),
             link.status.as_str().into(),
             (link.click_count as f64).into(),
-            utm_json.map(|s| s.into()).unwrap_or(JsValue::NULL),
+            utm_json.map_or(JsValue::NULL, std::convert::Into::into),
             link.forward_query_params
-                .map(|v| (if v { 1i64 } else { 0i64 } as f64).into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, |v| (i64::from(v) as f64).into()),
             link.redirect_type.clone().into(),
             link.ios_url
                 .clone()
-                .map(|s| s.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             link.android_url
                 .clone()
-                .map(|s| s.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             link.desktop_url
                 .clone()
-                .map(|s| s.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             link.custom_domain
                 .clone()
-                .map(|s| s.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
         ])?
         .run()
         .await?;
@@ -182,7 +180,7 @@ impl LinkRepository {
         stmt.bind(&[link_id.into()])?.first::<Link>(None).await
     }
 
-    /// Get a link by short_code scoped to an org (active or disabled)
+    /// Get a link by `short_code` scoped to an org (active or disabled)
     pub async fn get_by_short_code(
         &self,
         db: &D1Database,
@@ -201,7 +199,7 @@ impl LinkRepository {
             .await
     }
 
-    /// Get an active link by short_code (public reporting)
+    /// Get an active link by `short_code` (public reporting)
     pub async fn get_active_by_short_code(
         &self,
         db: &D1Database,
@@ -238,7 +236,7 @@ impl LinkRepository {
         let mut params: Vec<JsValue> = vec![org_id.into()];
 
         if let Some(status) = status_filter {
-            query.push_str(&format!(" AND status = ?{}", params.len() + 1));
+            let _ = write!(query, " AND status = ?{}", params.len() + 1);
             params.push(status.into());
         } else {
             query.push_str(" AND status IN ('active', 'disabled')");
@@ -246,12 +244,13 @@ impl LinkRepository {
 
         if let Some(search_term) = search {
             let term = format!("%{}%", search_term.replace('%', "\\%").replace('_', "\\_"));
-            query.push_str(&format!(
+            let _ = write!(
+                query,
                 " AND (LOWER(title) LIKE LOWER(?{}) OR LOWER(short_code) LIKE LOWER(?{}) OR LOWER(destination_url) LIKE LOWER(?{}))",
                 params.len() + 1,
                 params.len() + 2,
                 params.len() + 3
-            ));
+            );
             params.push(term.clone().into());
             params.push(term.clone().into());
             params.push(term.into());
@@ -259,20 +258,22 @@ impl LinkRepository {
 
         if let Some(tags) = tags_filter {
             if tags.len() == 1 {
-                query.push_str(&format!(
+                let _ = write!(
+                    query,
                     " AND EXISTS (SELECT 1 FROM link_tags lt WHERE lt.link_id = id AND lt.tag_name = ?{})",
                     params.len() + 1
-                ));
+                );
                 params.push(tags[0].as_str().into());
             } else if !tags.is_empty() {
                 let start_param = params.len() + 1;
                 let placeholders: Vec<String> = (0..tags.len())
                     .map(|i| format!("?{}", start_param + i))
                     .collect();
-                query.push_str(&format!(
+                let _ = write!(
+                    query,
                     " AND id IN (SELECT DISTINCT link_id FROM link_tags WHERE tag_name IN ({}))",
                     placeholders.join(", ")
-                ));
+                );
                 for tag in tags {
                     params.push(tag.as_str().into());
                 }
@@ -288,11 +289,12 @@ impl LinkRepository {
         };
         query.push_str(order_clause);
 
-        query.push_str(&format!(
+        let _ = write!(
+            query,
             " LIMIT ?{} OFFSET ?{}",
             params.len() + 1,
             params.len() + 2
-        ));
+        );
         params.push((limit as f64).into());
         params.push((offset as f64).into());
 
@@ -315,7 +317,7 @@ impl LinkRepository {
         let mut params: Vec<JsValue> = vec![org_id.into()];
 
         if let Some(status) = status_filter {
-            query.push_str(&format!(" AND status = ?{}", params.len() + 1));
+            let _ = write!(query, " AND status = ?{}", params.len() + 1);
             params.push(status.into());
         } else {
             query.push_str(" AND status IN ('active', 'disabled')");
@@ -323,12 +325,13 @@ impl LinkRepository {
 
         if let Some(search_term) = search {
             let term = format!("%{}%", search_term.replace('%', "\\%").replace('_', "\\_"));
-            query.push_str(&format!(
+            let _ = write!(
+                query,
                 " AND (LOWER(title) LIKE LOWER(?{}) OR LOWER(short_code) LIKE LOWER(?{}) OR LOWER(destination_url) LIKE LOWER(?{}))",
                 params.len() + 1,
                 params.len() + 2,
                 params.len() + 3
-            ));
+            );
             params.push(term.clone().into());
             params.push(term.clone().into());
             params.push(term.into());
@@ -336,20 +339,22 @@ impl LinkRepository {
 
         if let Some(tags) = tags_filter {
             if tags.len() == 1 {
-                query.push_str(&format!(
+                let _ = write!(
+                    query,
                     " AND EXISTS (SELECT 1 FROM link_tags lt WHERE lt.link_id = id AND lt.tag_name = ?{})",
                     params.len() + 1
-                ));
+                );
                 params.push(tags[0].as_str().into());
             } else if !tags.is_empty() {
                 let start_param = params.len() + 1;
                 let placeholders: Vec<String> = (0..tags.len())
                     .map(|i| format!("?{}", start_param + i))
                     .collect();
-                query.push_str(&format!(
+                let _ = write!(
+                    query,
                     " AND id IN (SELECT DISTINCT link_id FROM link_tags WHERE tag_name IN ({}))",
                     placeholders.join(", ")
-                ));
+                );
                 for tag in tags {
                     params.push(tag.as_str().into());
                 }
@@ -362,9 +367,9 @@ impl LinkRepository {
     }
 
     /// Update a link. Only provided fields are changed.
-    /// For expires_at, utm_params, forward_query_params, device URLs:
+    /// For `expires_at`, `utm_params`, `forward_query_params`, device URLs:
     ///   None = don't update, Some(None) = clear to NULL, Some(Some(val)) = set to value
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::option_option)]
     pub async fn update(
         &self,
         db: &D1Database,
@@ -388,78 +393,71 @@ impl LinkRepository {
         let mut param_count = 2;
 
         if let Some(url) = destination_url {
-            query.push_str(&format!(", destination_url = ?{}", param_count));
+            let _ = write!(query, ", destination_url = ?{param_count}");
             params.push(url.into());
             param_count += 1;
         }
 
         if let Some(t) = title {
-            query.push_str(&format!(", title = ?{}", param_count));
+            let _ = write!(query, ", title = ?{param_count}");
             params.push(t.into());
             param_count += 1;
         }
 
         if let Some(s) = status {
-            query.push_str(&format!(", status = ?{}", param_count));
+            let _ = write!(query, ", status = ?{param_count}");
             params.push(s.into());
             param_count += 1;
         }
 
         if let Some(expires_val) = expires_at {
-            query.push_str(&format!(", expires_at = ?{}", param_count));
-            params.push(
-                expires_val
-                    .map(|t| (t as f64).into())
-                    .unwrap_or(JsValue::NULL),
-            );
+            let _ = write!(query, ", expires_at = ?{param_count}");
+            params.push(expires_val.map_or(JsValue::NULL, |t| (t as f64).into()));
             param_count += 1;
         }
 
         if let Some(utm_val) = utm_params {
-            query.push_str(&format!(", utm_params = ?{}", param_count));
-            params.push(utm_val.map(|s| s.into()).unwrap_or(JsValue::NULL));
+            let _ = write!(query, ", utm_params = ?{param_count}");
+            params.push(utm_val.map_or(JsValue::NULL, std::convert::Into::into));
             param_count += 1;
         }
 
         if let Some(fwd_val) = forward_query_params {
-            query.push_str(&format!(", forward_query_params = ?{}", param_count));
-            params.push(
-                fwd_val
-                    .map(|v| (if v { 1i64 } else { 0i64 } as f64).into())
-                    .unwrap_or(JsValue::NULL),
-            );
+            let _ = write!(query, ", forward_query_params = ?{param_count}");
+            params.push(fwd_val.map_or(JsValue::NULL, |v| (i64::from(v) as f64).into()));
             param_count += 1;
         }
 
         if let Some(rt) = redirect_type {
-            query.push_str(&format!(", redirect_type = ?{}", param_count));
+            let _ = write!(query, ", redirect_type = ?{param_count}");
             params.push(rt.into());
             param_count += 1;
         }
 
         if let Some(ios_val) = ios_url {
-            query.push_str(&format!(", ios_url = ?{}", param_count));
-            params.push(ios_val.map(|s| s.into()).unwrap_or(JsValue::NULL));
+            let _ = write!(query, ", ios_url = ?{param_count}");
+            params.push(ios_val.map_or(JsValue::NULL, std::convert::Into::into));
             param_count += 1;
         }
 
         if let Some(android_val) = android_url {
-            query.push_str(&format!(", android_url = ?{}", param_count));
-            params.push(android_val.map(|s| s.into()).unwrap_or(JsValue::NULL));
+            let _ = write!(query, ", android_url = ?{param_count}");
+            params.push(android_val.map_or(JsValue::NULL, std::convert::Into::into));
             param_count += 1;
         }
 
         if let Some(desktop_val) = desktop_url {
-            query.push_str(&format!(", desktop_url = ?{}", param_count));
-            params.push(desktop_val.map(|s| s.into()).unwrap_or(JsValue::NULL));
+            let _ = write!(query, ", desktop_url = ?{param_count}");
+            params.push(desktop_val.map_or(JsValue::NULL, std::convert::Into::into));
             param_count += 1;
         }
 
-        query.push_str(&format!(
+        let _ = write!(
+            query,
             " WHERE id = ?{} AND org_id = ?{}",
             param_count,
             param_count + 1
-        ));
+        );
         params.push(link_id.into());
         params.push(org_id.into());
 
@@ -529,23 +527,19 @@ impl LinkRepository {
             event
                 .referrer
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .user_agent
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .country
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .city
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
         ])?
         .run()
         .await?;
@@ -580,23 +574,19 @@ impl LinkRepository {
             event
                 .referrer
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .user_agent
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .country
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             event
                 .city
                 .clone()
-                .map(|t| t.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
         ])?;
 
         let insert_counter = insert_counter.bind(&[
@@ -620,11 +610,15 @@ impl LinkRepository {
         let rows = results.results::<serde_json::Value>()?;
         Ok(rows
             .iter()
-            .filter_map(|row| row["tag_name"].as_str().map(|s| s.to_string()))
+            .filter_map(|row| {
+                row["tag_name"]
+                    .as_str()
+                    .map(std::string::ToString::to_string)
+            })
             .collect())
     }
 
-    /// Get tags for multiple links in a single query. Returns link_id → tags map.
+    /// Get tags for multiple links in a single query. Returns `link_id` → tags map.
     pub async fn get_tags_for_links(
         &self,
         db: &D1Database,
@@ -636,7 +630,7 @@ impl LinkRepository {
             return Ok(map);
         }
 
-        let placeholders: Vec<String> = (1..=link_ids.len()).map(|i| format!("?{}", i)).collect();
+        let placeholders: Vec<String> = (1..=link_ids.len()).map(|i| format!("?{i}")).collect();
         let query = format!(
             "SELECT link_id, tag_name FROM link_tags WHERE link_id IN ({}) ORDER BY link_id, tag_name ASC",
             placeholders.join(", ")
@@ -721,18 +715,18 @@ impl LinkRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(val) => Ok(DashboardStats {
-                total_links: val["total_links"].as_f64().unwrap_or(0.0) as i64,
-                active_links: val["active_links"].as_f64().unwrap_or(0.0) as i64,
-                total_clicks: val["total_clicks"].as_f64().unwrap_or(0.0) as i64,
-            }),
-            None => Ok(DashboardStats {
+        Ok(result.map_or(
+            DashboardStats {
                 total_links: 0,
                 active_links: 0,
                 total_clicks: 0,
-            }),
-        }
+            },
+            |val| DashboardStats {
+                total_links: val["total_links"].as_f64().unwrap_or(0.0) as i64,
+                active_links: val["active_links"].as_f64().unwrap_or(0.0) as i64,
+                total_clicks: val["total_clicks"].as_f64().unwrap_or(0.0) as i64,
+            },
+        ))
     }
 
     // ─── Export ───────────────────────────────────────────────────────────────
@@ -774,28 +768,29 @@ impl LinkRepository {
         let mut param_count = 1;
 
         if let Some(org_id) = org_filter {
-            query.push_str(&format!(" AND l.org_id = ?{}", param_count));
+            let _ = write!(query, " AND l.org_id = ?{param_count}");
             params.push(org_id.into());
             param_count += 1;
         }
 
         if let Some(email) = email_filter {
-            query.push_str(&format!(" AND u.email LIKE ?{}", param_count));
-            params.push(format!("%{}%", email).into());
+            let _ = write!(query, " AND u.email LIKE ?{param_count}");
+            params.push(format!("%{email}%").into());
             param_count += 1;
         }
 
         if let Some(domain) = domain_filter {
-            query.push_str(&format!(" AND l.destination_url LIKE ?{}", param_count));
-            params.push(format!("%{}%", domain).into());
+            let _ = write!(query, " AND l.destination_url LIKE ?{param_count}");
+            params.push(format!("%{domain}%").into());
             param_count += 1;
         }
 
-        query.push_str(&format!(
+        let _ = write!(
+            query,
             " ORDER BY l.created_at DESC LIMIT ?{} OFFSET ?{}",
             param_count,
             param_count + 1
-        ));
+        );
         params.push((limit as f64).into());
         params.push((offset as f64).into());
 
@@ -850,20 +845,20 @@ impl LinkRepository {
         let mut param_count = 1;
 
         if let Some(org_id) = org_filter {
-            query.push_str(&format!(" AND l.org_id = ?{}", param_count));
+            let _ = write!(query, " AND l.org_id = ?{param_count}");
             params.push(org_id.into());
             param_count += 1;
         }
 
         if let Some(email) = email_filter {
-            query.push_str(&format!(" AND u.email LIKE ?{}", param_count));
-            params.push(format!("%{}%", email).into());
+            let _ = write!(query, " AND u.email LIKE ?{param_count}");
+            params.push(format!("%{email}%").into());
             param_count += 1;
         }
 
         if let Some(domain) = domain_filter {
-            query.push_str(&format!(" AND l.destination_url LIKE ?{}", param_count));
-            params.push(format!("%{}%", domain).into());
+            let _ = write!(query, " AND l.destination_url LIKE ?{param_count}");
+            params.push(format!("%{domain}%").into());
         }
 
         let stmt = db.prepare(&query);
@@ -881,25 +876,20 @@ impl LinkRepository {
 
         let kv_mapping = kv::get_link_mapping(kv, &link.short_code).await?;
 
-        match kv_mapping {
-            Some(mapping) => {
-                let should_exist = link.status == "active";
-                let is_active = mapping.status == LinkStatus::Active;
+        let should_exist = link.status == "active";
 
-                if should_exist && is_active || !should_exist && !is_active {
-                    Ok(("synced".to_string(), true))
-                } else {
-                    Ok(("mismatched".to_string(), true))
-                }
+        if let Some(mapping) = kv_mapping {
+            let is_active = mapping.status == LinkStatus::Active;
+
+            if should_exist && is_active || !should_exist && !is_active {
+                Ok(("synced".to_string(), true))
+            } else {
+                Ok(("mismatched".to_string(), true))
             }
-            None => {
-                let should_exist = link.status == "active";
-                if should_exist {
-                    Ok(("missing".to_string(), false))
-                } else {
-                    Ok(("synced".to_string(), false))
-                }
-            }
+        } else if should_exist {
+            Ok(("missing".to_string(), false))
+        } else {
+            Ok(("synced".to_string(), false))
         }
     }
 
@@ -932,7 +922,7 @@ impl LinkRepository {
 
     // ─── KV sync helpers ──────────────────────────────────────────────────────
 
-    /// Resolve whether forward_query_params should be applied for a link,
+    /// Resolve whether `forward_query_params` should be applied for a link,
     /// falling back to the org-level setting if not set on the link itself.
     pub async fn resolved_forward_for_link(&self, db: &D1Database, link: &Link) -> bool {
         if let Some(value) = link.forward_query_params {

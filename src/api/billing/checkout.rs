@@ -1,7 +1,7 @@
 use crate::auth;
 use crate::services::BillingService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_error};
 
 #[utoipa::path(
     post,
@@ -26,20 +26,18 @@ pub async fn handle_create_checkout(mut req: Request, ctx: RouteContext<()>) -> 
         Err(e) => return Ok(e.into_response()),
     };
 
-    let body: serde_json::Value = match req.json().await {
-        Ok(b) => b,
-        Err(_) => {
-            console_error!("[checkout] Invalid request body");
-            return Response::error("Invalid request body", 400);
-        }
+    let body: serde_json::Value = if let Ok(b) = req.json().await {
+        b
+    } else {
+        console_error!("[checkout] Invalid request body");
+        return Response::error("Invalid request body", 400);
     };
 
-    let plan = match body["plan"].as_str() {
-        Some(p) => p.to_string(),
-        None => {
-            console_error!("[checkout] plan is required");
-            return Response::error("plan is required", 400);
-        }
+    let plan = if let Some(p) = body["plan"].as_str() {
+        p.to_string()
+    } else {
+        console_error!("[checkout] plan is required");
+        return Response::error("plan is required", 400);
     };
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;

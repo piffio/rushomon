@@ -9,8 +9,8 @@ use crate::utils::short_code::{
     MAX_SHORT_CODE_LENGTH,
 };
 use std::collections::HashMap;
+use worker::Result;
 use worker::d1::D1Database;
-use worker::*;
 
 /// Code length settings with effective limits applied
 ///
@@ -31,13 +31,13 @@ pub struct SettingsService {
 
 impl SettingsService {
     /// Create a new settings service instance
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             repository: SettingsRepository::new(),
         }
     }
 
-    /// Get all settings as a HashMap
+    /// Get all settings as a `HashMap`
     pub async fn get_all_settings(&self, db: &D1Database) -> Result<HashMap<String, String>> {
         self.repository.get_all_settings(db).await
     }
@@ -95,8 +95,7 @@ impl SettingsService {
 
                 if val < system_min || val > MAX_SHORT_CODE_LENGTH {
                     return Err(AppError::BadRequest(format!(
-                        "The namespace for lengths under {} is exhausted. Value must be between {} and {}.",
-                        system_min, system_min, MAX_SHORT_CODE_LENGTH
+                        "The namespace for lengths under {system_min} is exhausted. Value must be between {system_min} and {MAX_SHORT_CODE_LENGTH}."
                     )));
                 }
             }
@@ -115,7 +114,7 @@ impl SettingsService {
                 // Any string is valid (discount UUID / product UUID / amount in cents, or empty string to clear)
             }
             _ => {
-                return Err(AppError::BadRequest(format!("Unknown setting: {}", key)));
+                return Err(AppError::BadRequest(format!("Unknown setting: {key}")));
             }
         }
 
@@ -165,8 +164,7 @@ impl SettingsService {
         // Get founder pricing status from settings
         let founder_pricing_active = settings
             .get("founder_pricing_active")
-            .map(|v| v == "true")
-            .unwrap_or(false);
+            .is_some_and(|v| v == "true");
 
         // Helper to parse setting as i64 (with default)
         let get_setting_i64 = |key: &str, default: i64| -> i64 {

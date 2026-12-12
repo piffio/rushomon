@@ -1,6 +1,6 @@
 use serde::Serialize;
 use utoipa::ToSchema;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[derive(Serialize, ToSchema)]
 pub struct VersionResponse {
