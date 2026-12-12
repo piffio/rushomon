@@ -22,6 +22,7 @@ pub fn now_timestamp() -> i64 {
 ///
 /// Monthly usage counters reset at this instant. December rolls over to
 /// January of the following year.
+#[must_use]
 pub fn start_of_next_month_utc(
     now: chrono::DateTime<chrono::Utc>,
 ) -> chrono::DateTime<chrono::Utc> {
@@ -36,7 +37,7 @@ pub fn start_of_next_month_utc(
     chrono::Utc
         .with_ymd_and_hms(year, month, 1, 0, 0, 0)
         .single()
-        .expect("midnight UTC on the 1st of a month is always valid")
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
 }
 
 #[cfg(test)]
