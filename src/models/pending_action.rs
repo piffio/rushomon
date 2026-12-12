@@ -5,14 +5,14 @@ use utoipa::ToSchema;
 ///
 /// The `id` doubles as the magic-link token.
 /// `subject_id` is an indexed pointer whose meaning is determined by `action_type`:
-///   - `billing_account_transfer` → billing_account_id
+///   - `billing_account_transfer` → `billing_account_id`
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PendingAction {
     /// UUID — also the token embedded in the confirmation link.
     pub id: String,
-    /// Discriminator for the action type (e.g. "billing_account_transfer").
+    /// Discriminator for the action type (e.g. "`billing_account_transfer`").
     pub action_type: String,
-    /// Indexed subject reference (meaning depends on action_type).
+    /// Indexed subject reference (meaning depends on `action_type`).
     pub subject_id: String,
     /// User ID of the person who initiated the action.
     pub initiated_by: String,
@@ -29,7 +29,7 @@ pub struct PendingAction {
 impl PendingAction {
     /// Returns true if the action is still open (not expired, accepted, or cancelled).
     #[allow(dead_code)]
-    pub fn is_pending(&self, now: i64) -> bool {
+    pub const fn is_pending(&self, now: i64) -> bool {
         self.accepted_at.is_none() && self.cancelled_at.is_none() && self.expires_at > now
     }
 }

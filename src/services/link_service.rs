@@ -1,8 +1,9 @@
+//! Link service - Business logic for link operations
+//!
+//! Handles quota enforcement, blacklist checks, and tag limit validation.
+//! Orchestrates `BillingRepository`, `BlacklistRepository`, and `TagRepository`.
+
 use crate::models::Tier;
-/// Link service - Business logic for link operations
-///
-/// Handles quota enforcement, blacklist checks, and tag limit validation.
-/// Orchestrates BillingRepository, BlacklistRepository, and TagRepository.
 use crate::models::link::{Link, LinkStatus, UtmParams};
 use crate::repositories::{
     BillingRepository, BlacklistRepository, LinkRepository, SettingsRepository, TagRepository,
@@ -22,13 +23,13 @@ pub struct QuotaContext {
 
 impl QuotaContext {
     pub fn tier_limits(&self) -> Option<crate::models::tier::TierLimits> {
-        self.tier.as_ref().map(|t| t.limits())
+        self.tier.map(Tier::limits)
     }
 
-    pub fn is_pro_or_above(&self) -> bool {
+    pub const fn is_pro_or_above(&self) -> bool {
         matches!(
             self.tier.as_ref(),
-            Some(Tier::Pro) | Some(Tier::Business) | Some(Tier::Unlimited)
+            Some(Tier::Pro | Tier::Business | Tier::Unlimited)
         )
     }
 }
@@ -38,15 +39,15 @@ impl QuotaContext {
 pub struct LinkService;
 
 impl LinkService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// Load billing account for org, increment the monthly counter if a limit applies,
-    /// and return a QuotaContext for downstream checks.
+    /// and return a `QuotaContext` for downstream checks.
     ///
-    /// Returns Err(AppError::Forbidden) if the monthly limit has been reached.
-    /// Returns Err(AppError::InternalError) if there is no billing account.
+    /// Returns `Err(AppError::Forbidden)` if the monthly limit has been reached.
+    /// Returns `Err(AppError::InternalError)` if there is no billing account.
     pub async fn check_quota(
         &self,
         db: &D1Database,
@@ -58,7 +59,7 @@ impl LinkService {
         })?;
 
         let tier = Tier::from_str_value(&billing_account.tier);
-        let limits = tier.as_ref().map(|t| t.limits());
+        let limits = tier.map(Tier::limits);
 
         if let Some(ref tier_limits) = limits
             && let Some(max_links) = tier_limits.max_links_per_month
@@ -77,8 +78,7 @@ impl LinkService {
                 let remaining = max_links.saturating_sub(current_count);
                 let message = if remaining > 0 {
                     format!(
-                        "You can create {} more short links this month across all organizations.",
-                        remaining
+                        "You can create {remaining} more short links this month across all organizations."
                     )
                 } else {
                     "You have reached your monthly link limit across all organizations. Upgrade your plan to create more links.".to_string()
@@ -95,7 +95,7 @@ impl LinkService {
 
     /// Check whether a destination URL is blacklisted.
     ///
-    /// Returns Err(AppError::Forbidden) if blocked.
+    /// Returns `Err(AppError::Forbidden)` if blocked.
     pub async fn check_blacklist(&self, db: &D1Database, url: &str) -> Result<(), AppError> {
         let blacklist_repo = BlacklistRepository::new();
         if blacklist_repo.is_blacklisted(db, url).await? {
@@ -108,7 +108,7 @@ impl LinkService {
 
     /// Check whether adding the given new tags would exceed the billing account's tag limit.
     ///
-    /// Returns Err(AppError::Forbidden) with a user-facing message if the limit would be exceeded.
+    /// Returns `Err(AppError::Forbidden)` with a user-facing message if the limit would be exceeded.
     pub async fn check_tag_limit(
         &self,
         db: &D1Database,
@@ -120,7 +120,9 @@ impl LinkService {
             .count_distinct_tags_for_billing_account(db, billing_account_id)
             .await?;
 
-        let new_tag_count = if !new_tags.is_empty() {
+        let new_tag_count = if new_tags.is_empty() {
+            0
+        } else {
             let existing_tags_result = db
                 .prepare(
                     "SELECT DISTINCT tag_name
@@ -134,15 +136,17 @@ impl LinkService {
             let existing_tags_set: std::collections::HashSet<String> = existing_tags_result
                 .results::<serde_json::Value>()?
                 .iter()
-                .filter_map(|row| row["tag_name"].as_str().map(|s| s.to_string()))
+                .filter_map(|row| {
+                    row["tag_name"]
+                        .as_str()
+                        .map(std::string::ToString::to_string)
+                })
                 .collect();
 
             new_tags
                 .iter()
                 .filter(|tag| !existing_tags_set.contains(*tag))
                 .count() as i64
-        } else {
-            0
         };
 
         if current_tag_count + new_tag_count > max_tags {
@@ -226,7 +230,7 @@ impl LinkService {
 
         let stats = repo.get_dashboard_stats(db, org_id).await?;
         let stats_json = serde_json::to_value(&stats)
-            .map_err(|e| AppError::Internal(format!("Failed to serialize stats: {}", e)))?;
+            .map_err(|e| AppError::Internal(format!("Failed to serialize stats: {e}")))?;
 
         // Attach tags to links
         let link_ids: Vec<String> = links.iter().map(|l| l.id.clone()).collect();
@@ -239,7 +243,7 @@ impl LinkService {
     }
 
     /// Update a link with new values.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::option_option)]
     pub async fn update_link(
         &self,
         db: &D1Database,
@@ -268,8 +272,9 @@ impl LinkService {
         // Convert UTM params to JSON string if provided
         let utm_string: Option<Option<String>> =
             utm_params.map(|u| u.map(|p| p.to_json_string().unwrap_or_default()));
-        let utm_ref: Option<Option<&str>> =
-            utm_string.as_ref().map(|o| o.as_ref().map(|s| s.as_str()));
+        let utm_ref: Option<Option<&str>> = utm_string
+            .as_ref()
+            .map(|o| o.as_ref().map(std::string::String::as_str));
 
         // Convert device URLs for repository
         let ios_ref: Option<Option<&str>> = ios_url.as_ref().map(|o| o.as_deref());
@@ -676,7 +681,7 @@ impl LinkService {
 
     /// Check whether the org's billing tier allows Pro-only link features.
     ///
-    /// Returns the org's billing account tier. Returns Err(AppError::Forbidden)
+    /// Returns the org's billing account tier. Returns `Err(AppError::Forbidden)`
     /// with a user-facing message if pro features are requested but the tier is Free.
     pub async fn check_pro_features_for_org(
         &self,
@@ -692,7 +697,7 @@ impl LinkService {
         let tier = Tier::from_str_value(&billing_account.tier);
         let is_pro_or_above = matches!(
             tier.as_ref(),
-            Some(Tier::Pro) | Some(Tier::Business) | Some(Tier::Unlimited)
+            Some(Tier::Pro | Tier::Business | Tier::Unlimited)
         );
 
         if (wants_redirect_type || wants_utm_or_forward) && !is_pro_or_above {
@@ -709,7 +714,7 @@ impl LinkService {
 
     /// Check tag limits for a link update operation, accounting for tags being removed.
     ///
-    /// Returns Err(AppError::Forbidden) if adding the new tags would exceed the billing account limit.
+    /// Returns `Err(AppError::Forbidden)` if adding the new tags would exceed the billing account limit.
     pub async fn check_tag_limit_for_update(
         &self,
         db: &D1Database,
@@ -741,7 +746,11 @@ impl LinkService {
         let existing_ba_tags_set: std::collections::HashSet<String> = existing_ba_tags_result
             .results::<serde_json::Value>()?
             .iter()
-            .filter_map(|row| row["tag_name"].as_str().map(|s| s.to_string()))
+            .filter_map(|row| {
+                row["tag_name"]
+                    .as_str()
+                    .map(std::string::ToString::to_string)
+            })
             .collect();
 
         let tags_being_removed: std::collections::HashSet<String> = existing_tags_set

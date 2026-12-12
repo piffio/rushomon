@@ -9,7 +9,7 @@ use crate::auth;
 use crate::services::AdminService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     get,
@@ -32,7 +32,7 @@ use worker::*;
 pub async fn handle_admin_list_api_keys(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -55,15 +55,15 @@ async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, App
         .and_then(|v| v.parse().ok())
         .unwrap_or(20)
         .clamp(1, 100);
-    let search = query.get("search").map(|s| s.as_str());
-    let status_filter = query.get("status").map(|s| s.as_str());
+    let search = query.get("search").map(std::string::String::as_str);
+    let status_filter = query.get("status").map(std::string::String::as_str);
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
     let (keys, total) = AdminService::new()
         .list_api_keys(&db, page, limit, search, status_filter)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to list API keys: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to list API keys: {e}")))?;
 
     Ok(Response::from_json(&serde_json::json!({
         "keys": keys,
@@ -89,7 +89,7 @@ async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, App
 pub async fn handle_admin_revoke_api_key(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_action(req, ctx, "revoke")
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 #[utoipa::path(
@@ -111,7 +111,7 @@ pub async fn handle_admin_reactivate_api_key(
 ) -> Result<Response> {
     Ok(inner_action(req, ctx, "reactivate")
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 #[utoipa::path(
@@ -130,7 +130,7 @@ pub async fn handle_admin_reactivate_api_key(
 pub async fn handle_admin_delete_api_key(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_action(req, ctx, "delete")
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 #[utoipa::path(
@@ -149,7 +149,7 @@ pub async fn handle_admin_delete_api_key(req: Request, ctx: RouteContext<()>) ->
 pub async fn handle_admin_restore_api_key(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_action(req, ctx, "restore")
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 /// Shared implementation for the four single-key mutation handlers.
@@ -164,7 +164,7 @@ async fn inner_action(
     let key_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing key ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -193,7 +193,7 @@ async fn inner_action(
     };
 
     match result {
-        Ok(_) => {
+        Ok(()) => {
             let event = format!(
                 "admin_api_key_{}",
                 action
@@ -226,7 +226,7 @@ async fn inner_action(
                     "level": "error"
                 })
             );
-            Err(AppError::Internal(format!("Failed to {} API key", action)))
+            Err(AppError::Internal(format!("Failed to {action} API key")))
         }
     }
 }

@@ -20,11 +20,11 @@ pub struct BlacklistEntry {
 pub struct BlacklistRepository;
 
 impl BlacklistRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
-    /// Check whether an entry with the same destination + match_type already exists.
+    /// Check whether an entry with the same destination + `match_type` already exists.
     pub async fn is_duplicate(
         &self,
         db: &D1Database,
@@ -115,13 +115,8 @@ impl BlacklistRepository {
     /// Check if a destination is blacklisted (exact or domain match).
     pub async fn is_blacklisted(&self, db: &D1Database, destination: &str) -> Result<bool> {
         // Normalize the destination URL for comparison
-        let normalized_destination = match normalize_url_for_blacklist(destination) {
-            Ok(url) => url,
-            Err(_) => {
-                // If URL parsing fails, fall back to exact string comparison
-                destination.to_string()
-            }
-        };
+        let normalized_destination =
+            normalize_url_for_blacklist(destination).unwrap_or_else(|_| destination.to_string());
 
         // First check exact match against normalized blacklist entries
         let exact_stmt = db.prepare(
@@ -138,9 +133,8 @@ impl BlacklistRepository {
         }
 
         // Then check domain match (still uses original domain extraction logic)
-        let url = match url::Url::parse(destination) {
-            Ok(u) => u,
-            Err(_) => return Ok(false),
+        let Ok(url) = url::Url::parse(destination) else {
+            return Ok(false);
         };
 
         let domain = url.host_str().unwrap_or("");

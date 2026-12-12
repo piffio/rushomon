@@ -26,7 +26,7 @@ pub struct PaginationMeta {
 
 impl PaginationMeta {
     /// Create pagination metadata from page, limit, and total
-    pub fn new(page: i64, limit: i64, total: i64) -> Self {
+    pub const fn new(page: i64, limit: i64, total: i64) -> Self {
         let total_pages = if total == 0 {
             0
         } else {
@@ -45,8 +45,8 @@ impl PaginationMeta {
 }
 
 /// Paginated response wrapper
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct PaginatedResponse<T: ToSchema> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaginatedResponse<T> {
     /// The data items for the current page
     pub data: Vec<T>,
     /// Pagination metadata
@@ -56,9 +56,13 @@ pub struct PaginatedResponse<T: ToSchema> {
     pub stats: Option<serde_json::Value>,
 }
 
-impl<T: ToSchema> PaginatedResponse<T> {
+impl<T> PaginatedResponse<T> {
     /// Create a new paginated response with stats
-    pub fn with_stats(data: Vec<T>, pagination: PaginationMeta, stats: serde_json::Value) -> Self {
+    pub const fn with_stats(
+        data: Vec<T>,
+        pagination: PaginationMeta,
+        stats: serde_json::Value,
+    ) -> Self {
         Self {
             data,
             pagination,

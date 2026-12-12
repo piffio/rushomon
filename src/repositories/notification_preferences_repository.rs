@@ -34,7 +34,7 @@ pub struct UserForNotification {
 pub struct NotificationPreferencesRepository;
 
 impl NotificationPreferencesRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -55,19 +55,13 @@ impl NotificationPreferencesRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        match result {
-            Some(row) => {
-                let email_monthly_stats = row["email_monthly_stats"]
-                    .as_f64()
-                    .map(|v| v != 0.0)
-                    .unwrap_or(true);
-                Ok(NotificationPreferences {
-                    email_monthly_stats,
-                })
-            }
+        Ok(result.map_or_else(
             // No row → return defaults (all opted in)
-            None => Ok(NotificationPreferences::default()),
-        }
+            NotificationPreferences::default,
+            |row| NotificationPreferences {
+                email_monthly_stats: row["email_monthly_stats"].as_f64() != Some(0.0),
+            },
+        ))
     }
 
     /// Upsert notification preferences for a user.
@@ -126,7 +120,7 @@ impl NotificationPreferencesRepository {
             .filter_map(|row| {
                 let user_id = row["user_id"].as_str()?.to_string();
                 let email = row["email"].as_str()?.to_string();
-                let name = row["name"].as_str().map(|s| s.to_string());
+                let name = row["name"].as_str().map(std::string::ToString::to_string);
                 Some(UserForNotification {
                     user_id,
                     email,

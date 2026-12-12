@@ -14,17 +14,20 @@ pub const MAX_SHORT_CODE_LENGTH: usize = 100;
 pub const DEFAULT_COLLISION_THRESHOLD: usize = 3;
 
 /// Generate a random base62 short code
+#[must_use]
 pub fn generate_short_code() -> String {
     generate_short_code_with_length(DEFAULT_MIN_RANDOM_CODE_LENGTH)
 }
 
 /// Generate a random base62 short code with custom length
+#[must_use]
 pub fn generate_short_code_with_length(length: usize) -> String {
     generate_short_code_with_charset(length, false)
 }
 
 /// Generate a random short code with custom length, optionally excluding
 /// ambiguous characters (0, O, I, l) by using the Base58 alphabet
+#[must_use]
 pub fn generate_short_code_with_charset(length: usize, exclude_ambiguous: bool) -> String {
     let mut rng = rand::rng();
     let charset = if exclude_ambiguous {

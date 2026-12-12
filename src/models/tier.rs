@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     Free,
@@ -13,29 +13,29 @@ pub enum Tier {
 }
 
 impl Tier {
-    pub fn from_str_value(s: &str) -> Option<Tier> {
+    pub fn from_str_value(s: &str) -> Option<Self> {
         match s {
-            "free" => Some(Tier::Free),
-            "pro" => Some(Tier::Pro),
-            "business" => Some(Tier::Business),
-            "unlimited" => Some(Tier::Unlimited),
+            "free" => Some(Self::Free),
+            "pro" => Some(Self::Pro),
+            "business" => Some(Self::Business),
+            "unlimited" => Some(Self::Unlimited),
             _ => None,
         }
     }
 
-    pub fn as_str(&self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Tier::Free => "free",
-            Tier::Pro => "pro",
-            Tier::Business => "business",
-            Tier::Unlimited => "unlimited",
+            Self::Free => "free",
+            Self::Pro => "pro",
+            Self::Business => "business",
+            Self::Unlimited => "unlimited",
         }
     }
 
-    pub fn limits(&self) -> TierLimits {
+    pub const fn limits(self) -> TierLimits {
         match self {
             // Free: 1 user, 1 org, 15 links/month, 7-day analytics, 5 tags, no API keys, no custom domains
-            Tier::Free => TierLimits {
+            Self::Free => TierLimits {
                 max_links_per_month: Some(15),
                 analytics_retention_days: Some(7),
                 allow_custom_short_code: false,
@@ -49,7 +49,7 @@ impl Tier {
                 max_custom_domains: Some(0),
             },
             // Pro ($9): 1 user, 1 org, 1000 links/month, 1-year analytics, custom codes, 25 tags, API keys, 1 custom domain
-            Tier::Pro => TierLimits {
+            Self::Pro => TierLimits {
                 max_links_per_month: Some(1000),
                 analytics_retention_days: Some(365),
                 allow_custom_short_code: true,
@@ -63,7 +63,7 @@ impl Tier {
                 max_custom_domains: Some(1),
             },
             // Business ($29): 20 users, 3 orgs, 10000 links/month, unlimited analytics, unlimited tags, API keys, 3 custom domains
-            Tier::Business => TierLimits {
+            Self::Business => TierLimits {
                 max_links_per_month: Some(10000),
                 analytics_retention_days: None,
                 allow_custom_short_code: true,
@@ -77,7 +77,7 @@ impl Tier {
                 max_custom_domains: Some(3),
             },
             // Unlimited (self-hosted): no limits
-            Tier::Unlimited => TierLimits {
+            Self::Unlimited => TierLimits {
                 max_links_per_month: None,
                 analytics_retention_days: None,
                 allow_custom_short_code: true,
@@ -101,6 +101,7 @@ impl fmt::Display for Tier {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct TierLimits {
     /// Maximum links per calendar month. None = unlimited.
     /// When exceeded, link creation is blocked with a clear error message.

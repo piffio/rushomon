@@ -8,7 +8,7 @@ use worker::d1::D1Database;
 pub struct CustomDomainRepository;
 
 impl CustomDomainRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -26,14 +26,12 @@ impl CustomDomainRepository {
             domain
                 .cf_hostname_id
                 .as_deref()
-                .map(|s| s.into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, std::convert::Into::into),
             domain.ssl_status.as_str().into(),
             (domain.created_at as f64).into(),
             domain
                 .verified_at
-                .map(|v| (v as f64).into())
-                .unwrap_or(JsValue::NULL),
+                .map_or(JsValue::NULL, |v| (v as f64).into()),
         ])?
         .run()
         .await?;
@@ -140,7 +138,7 @@ impl CustomDomainRepository {
         results.results::<CustomDomain>()
     }
 
-    /// Update domain status and optionally set cf_hostname_id and verified_at
+    /// Update domain status and optionally set `cf_hostname_id` and `verified_at`
     pub async fn update_status(
         &self,
         db: &D1Database,
@@ -156,10 +154,8 @@ impl CustomDomainRepository {
         )
         .bind(&[
             status.into(),
-            cf_hostname_id.map(|s| s.into()).unwrap_or(JsValue::NULL),
-            verified_at
-                .map(|v| (v as f64).into())
-                .unwrap_or(JsValue::NULL),
+            cf_hostname_id.map_or(JsValue::NULL, std::convert::Into::into),
+            verified_at.map_or(JsValue::NULL, |v| (v as f64).into()),
             id.into(),
         ])?
         .run()
@@ -221,7 +217,7 @@ impl CustomDomainRepository {
         results.results::<CustomDomain>()
     }
 
-    /// Activate a domain: set status=active, verified_at=now, and update cf_hostname_id
+    /// Activate a domain: set status=active, `verified_at=now`, and update `cf_hostname_id`
     #[allow(dead_code)]
     pub async fn activate(&self, db: &D1Database, id: &str, cf_hostname_id: &str) -> Result<()> {
         let now = now_timestamp();
@@ -254,7 +250,7 @@ impl CustomDomainRepository {
         Ok(())
     }
 
-    /// Get domains usable for redirect (active + inactive_downgrade) by hostname
+    /// Get domains usable for redirect (active + `inactive_downgrade`) by hostname
     /// Used during redirect to resolve org - includes inactive domains so we can show a warning
     #[allow(dead_code)]
     pub async fn get_by_hostname_for_redirect(
@@ -272,7 +268,7 @@ impl CustomDomainRepository {
         .await
     }
 
-    /// Get all active domains for an org, ordered by created_at (oldest first)
+    /// Get all active domains for an org, ordered by `created_at` (oldest first)
     /// Used for downgrade - we keep the oldest N domains based on tier limit
     pub async fn get_active_ordered(
         &self,

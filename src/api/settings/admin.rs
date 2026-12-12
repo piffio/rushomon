@@ -5,7 +5,7 @@ use crate::auth;
 use crate::services::SettingsService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -22,7 +22,7 @@ use worker::*;
 pub async fn handle_admin_get_settings(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -59,7 +59,7 @@ async fn inner_get(req: Request, ctx: RouteContext<()>) -> Result<Response, AppE
 pub async fn handle_admin_update_setting(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_update(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -70,7 +70,7 @@ async fn inner_update(mut req: Request, ctx: RouteContext<()>) -> Result<Respons
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let key = body
         .get("key")

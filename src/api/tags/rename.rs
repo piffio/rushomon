@@ -8,7 +8,7 @@ use crate::utils::AppError;
 use serde::Deserialize;
 use utoipa::ToSchema;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[derive(Debug, Deserialize, ToSchema)]
 struct UpdateTagRequest {
@@ -37,7 +37,9 @@ struct UpdateTagRequest {
     )
 )]
 pub async fn handle_rename_org_tag(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {

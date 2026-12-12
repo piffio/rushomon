@@ -8,7 +8,7 @@
 use crate::auth;
 use crate::repositories::BillingRepository;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -61,7 +61,7 @@ pub async fn handle_list_accounts(req: Request, ctx: RouteContext<()>) -> Result
         let subscription_status = subscription
             .as_ref()
             .and_then(|s| s["status"].as_str())
-            .map(|s| s.to_string());
+            .map(std::string::ToString::to_string);
         let current_period_end = subscription
             .as_ref()
             .and_then(|s| s["current_period_end"].as_i64());
@@ -76,11 +76,11 @@ pub async fn handle_list_accounts(req: Request, ctx: RouteContext<()>) -> Result
         let currency = subscription
             .as_ref()
             .and_then(|s| s["currency"].as_str())
-            .map(|s| s.to_string());
+            .map(std::string::ToString::to_string);
         let interval = subscription
             .as_ref()
             .and_then(|s| s["interval"].as_str())
-            .map(|s| s.to_string());
+            .map(std::string::ToString::to_string);
 
         result.push(serde_json::json!({
             "id": ba.id,

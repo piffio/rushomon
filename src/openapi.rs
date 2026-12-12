@@ -1,12 +1,12 @@
-//! OpenAPI specification generator for Rushomon API
+//! `OpenAPI` specification generator for Rushomon API
 //!
-//! This module provides the OpenAPI specification for the Rushomon URL shortener API.
+//! This module provides the `OpenAPI` specification for the Rushomon URL shortener API.
 //! The spec is generated using utoipa and can be exported as JSON for documentation tools.
 
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
-/// Root OpenAPI spec with all API schemas
+/// Root `OpenAPI` spec with all API schemas
 #[derive(OpenApi)]
 #[openapi(
     components(
@@ -276,7 +276,11 @@ impl Modify for SecurityAddon {
     }
 }
 
-/// Generate the OpenAPI specification as a JSON string
+/// Generate the `OpenAPI` specification as a JSON string
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn generate_openapi_json() -> Result<String, serde_json::Error> {
     let openapi = ApiDoc::openapi();
     serde_json::to_string_pretty(&openapi)

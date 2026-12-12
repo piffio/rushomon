@@ -6,7 +6,7 @@ use crate::auth;
 use crate::services::OrgService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -23,7 +23,7 @@ use worker::*;
 pub async fn handle_list_user_orgs(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list_user_orgs(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list_user_orgs(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -57,7 +57,7 @@ async fn inner_list_user_orgs(req: Request, ctx: RouteContext<()>) -> Result<Res
 pub async fn handle_switch_org(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_switch_org(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_switch_org(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -101,8 +101,7 @@ async fn inner_switch_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
     let scheme = if domain.starts_with("localhost") {
         "http"
     } else {

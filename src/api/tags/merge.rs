@@ -8,7 +8,7 @@ use crate::services::TagService;
 use crate::services::tag_service::{MergeResult, MergeTagsRequest};
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     post,
@@ -28,7 +28,9 @@ use worker::*;
     )
 )]
 pub async fn handle_merge_tags(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {

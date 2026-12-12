@@ -195,8 +195,9 @@ pub async fn get_link_analytics(
         billing_repo
             .get_by_id(db, billing_account_id)
             .await?
-            .map(|ba| Tier::from_str_value(&ba.tier).unwrap_or(Tier::Free))
-            .unwrap_or(Tier::Free)
+            .map_or(Tier::Free, |ba| {
+                Tier::from_str_value(&ba.tier).unwrap_or(Tier::Free)
+            })
     } else {
         Tier::Free
     };
@@ -292,8 +293,9 @@ pub async fn get_org_analytics(
         billing_repo
             .get_by_id(db, billing_account_id)
             .await?
-            .map(|ba| Tier::from_str_value(&ba.tier).unwrap_or(Tier::Free))
-            .unwrap_or(Tier::Free)
+            .map_or(Tier::Free, |ba| {
+                Tier::from_str_value(&ba.tier).unwrap_or(Tier::Free)
+            })
     } else {
         Tier::Free
     };

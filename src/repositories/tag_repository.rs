@@ -1,9 +1,9 @@
 /// Tag repository - Data access for tags
 ///
 /// Handles all database operations related to tags.
-/// Schema: tags table holds metadata, link_tags is the join table to links.
+/// Schema: tags table holds metadata, `link_tags` is the join table to links.
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Result, wasm_bindgen};
 
 /// Tag with full statistics for organization display
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -36,7 +36,7 @@ pub struct TagRepository;
 
 impl TagRepository {
     /// Create a new tag repository instance
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -106,10 +106,8 @@ impl TagRepository {
              VALUES (?1, ?2, strftime('%s', 'now'), ?3)",
         );
 
-        let color_js_value: wasm_bindgen::JsValue = match color_index {
-            Some(c) => (c as f64).into(),
-            None => wasm_bindgen::JsValue::NULL,
-        };
+        let color_js_value: wasm_bindgen::JsValue =
+            color_index.map_or(wasm_bindgen::JsValue::NULL, |c| f64::from(c).into());
 
         insert_stmt
             .bind(&[org_id.into(), tag_name.into(), color_js_value])?
@@ -120,7 +118,7 @@ impl TagRepository {
     }
 
     /// Delete a tag from an organization.
-    /// This removes the tag from all associated links via link_tags,
+    /// This removes the tag from all associated links via `link_tags`,
     /// then deletes the tag from the tags table.
     /// Returns true if the tag was deleted, false if tag doesn't exist.
     pub async fn delete_tag_for_org(
@@ -314,43 +312,47 @@ impl TagRepository {
 
         let tags: Vec<String> = rows
             .iter()
-            .filter_map(|row| row["tag_name"].as_str().map(|s| s.to_string()))
+            .filter_map(|row| {
+                row["tag_name"]
+                    .as_str()
+                    .map(std::string::ToString::to_string)
+            })
             .collect();
 
         // Find similar tags in Rust
         let mut groups: Vec<SimilarTagGroup> = Vec::new();
         for i in 0..tags.len() {
             for j in (i + 1)..tags.len() {
-                let tag1 = &tags[i];
-                let tag2 = &tags[j];
+                let first_tag = &tags[i];
+                let second_tag = &tags[j];
 
                 // Check if tags are similar (case-insensitive match or one is prefix of other)
-                let tag1_lower = tag1.to_lowercase();
-                let tag2_lower = tag2.to_lowercase();
+                let first_tag_lower = first_tag.to_lowercase();
+                let second_tag_lower = second_tag.to_lowercase();
 
-                let similar = tag1_lower == tag2_lower
-                    || tag1_lower.starts_with(&tag2_lower)
-                    || tag2_lower.starts_with(&tag1_lower);
+                let similar = first_tag_lower == second_tag_lower
+                    || first_tag_lower.starts_with(&second_tag_lower)
+                    || second_tag_lower.starts_with(&first_tag_lower);
 
                 if similar {
                     // Find or create a group
                     if let Some(group) = groups
                         .iter_mut()
-                        .find(|g| g.tags.contains(tag1) || g.tags.contains(tag2))
+                        .find(|g| g.tags.contains(first_tag) || g.tags.contains(second_tag))
                     {
-                        if !group.tags.contains(tag1) {
-                            group.tags.push(tag1.clone());
+                        if !group.tags.contains(first_tag) {
+                            group.tags.push(first_tag.clone());
                         }
-                        if !group.tags.contains(tag2) {
-                            group.tags.push(tag2.clone());
+                        if !group.tags.contains(second_tag) {
+                            group.tags.push(second_tag.clone());
                         }
                     } else {
                         groups.push(SimilarTagGroup {
-                            tags: vec![tag1.clone(), tag2.clone()],
-                            suggestion: if tag1.len() < tag2.len() {
-                                tag1.clone()
+                            tags: vec![first_tag.clone(), second_tag.clone()],
+                            suggestion: if first_tag.len() < second_tag.len() {
+                                first_tag.clone()
                             } else {
-                                tag2.clone()
+                                second_tag.clone()
                             },
                         });
                     }
@@ -387,7 +389,11 @@ impl TagRepository {
 
         let tags = rows
             .iter()
-            .filter_map(|row| row["tag_name"].as_str().map(|s| s.to_string()))
+            .filter_map(|row| {
+                row["tag_name"]
+                    .as_str()
+                    .map(std::string::ToString::to_string)
+            })
             .collect();
 
         Ok(tags)
@@ -462,14 +468,10 @@ impl TagRepository {
             .first::<serde_json::Value>(None)
             .await?;
 
-        if let Some(result) = result {
-            Ok(result["count"].as_f64().unwrap_or(0.0) as i64)
-        } else {
-            Ok(0)
-        }
+        Ok(result.map_or(0, |result| result["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
-    /// Update tag metadata (currently only color_index).
+    /// Update tag metadata (currently only `color_index`).
     /// Returns true if the tag was updated, false if tag doesn't exist.
     pub async fn update_tag_metadata(
         &self,
@@ -478,10 +480,8 @@ impl TagRepository {
         tag_name: &str,
         color_index: Option<i32>,
     ) -> Result<bool> {
-        let color_js_value: wasm_bindgen::JsValue = match color_index {
-            Some(c) => (c as f64).into(),
-            None => wasm_bindgen::JsValue::NULL,
-        };
+        let color_js_value: wasm_bindgen::JsValue =
+            color_index.map_or(wasm_bindgen::JsValue::NULL, |c| f64::from(c).into());
 
         let stmt = db.prepare(
             "UPDATE tags

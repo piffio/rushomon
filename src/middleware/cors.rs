@@ -35,7 +35,7 @@ pub fn is_allowed_origin(origin: &str, env: &Env) -> bool {
                 // Extract the value between prefix and suffix
                 let value = &origin[prefix.len()..origin.len() - suffix.len()];
                 // Validate it's numeric (for security - prevent arbitrary subdomains)
-                return !value.is_empty() && value.chars().all(|c| c.is_numeric());
+                return !value.is_empty() && value.chars().all(char::is_numeric);
             }
         }
     }
@@ -57,11 +57,11 @@ pub fn add_security_headers(mut response: Response, is_https: bool, env: &Env) -
     let headers = response.headers_mut();
 
     // Get API domain for connect-src - needed when frontend and API are on different domains
-    let api_domain = env.var("DOMAIN").map(|d| d.to_string()).unwrap_or_default();
+    let api_domain = env.var("DOMAIN").map_or_default(|d| d.to_string());
     let connect_src = if api_domain.is_empty() {
         "connect-src 'self';".to_string()
     } else {
-        format!("connect-src 'self' https://{};", api_domain)
+        format!("connect-src 'self' https://{api_domain};")
     };
 
     // Content Security Policy - Defense in depth against XSS
@@ -82,12 +82,11 @@ pub fn add_security_headers(mut response: Response, is_https: bool, env: &Env) -
          style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: https:; \
          font-src 'self' data:; \
-         {} \
+         {connect_src} \
          frame-ancestors 'none'; \
          base-uri 'self'; \
          form-action 'self'; \
-         upgrade-insecure-requests",
-            connect_src
+         upgrade-insecure-requests"
         )
     } else {
         // Development mode (no upgrade-insecure-requests for localhost)
@@ -97,11 +96,10 @@ pub fn add_security_headers(mut response: Response, is_https: bool, env: &Env) -
          style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: https:; \
          font-src 'self' data:; \
-         {} \
+         {connect_src} \
          frame-ancestors 'none'; \
          base-uri 'self'; \
-         form-action 'self'",
-            connect_src
+         form-action 'self'"
         )
     };
     let _ = headers.set("Content-Security-Policy", csp);

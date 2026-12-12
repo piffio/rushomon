@@ -40,6 +40,7 @@ const RESERVED_CODES: &[&str] = &[
 
 /// Normalize a tag name: trim whitespace, collapse internal spaces, max 50 chars.
 /// Returns `None` if the result is empty or exceeds the length limit.
+#[must_use]
 pub fn normalize_tag(tag: &str) -> Option<String> {
     let normalized: String = tag.split_whitespace().collect::<Vec<&str>>().join(" ");
     if normalized.is_empty() || normalized.len() > 50 {
@@ -51,19 +52,22 @@ pub fn normalize_tag(tag: &str) -> Option<String> {
 
 /// Validate a destination URL
 /// Must be http or https scheme
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn validate_url(url_str: &str) -> Result<String, String> {
     match Url::parse(url_str) {
         Ok(url) => {
             let scheme = url.scheme();
             if scheme != "http" && scheme != "https" {
                 return Err(format!(
-                    "Invalid URL scheme: {}. Only http and https are allowed",
-                    scheme
+                    "Invalid URL scheme: {scheme}. Only http and https are allowed"
                 ));
             }
             Ok(url.to_string())
         }
-        Err(e) => Err(format!("Invalid URL: {}", e)),
+        Err(e) => Err(format!("Invalid URL: {e}")),
     }
 }
 
@@ -76,12 +80,15 @@ pub fn validate_url(url_str: &str) -> Result<String, String> {
 /// - Max 3 segments separated by slashes
 /// - Each segment 1-50 characters
 /// - No segment can be a reserved word
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn validate_short_code(code: &str) -> Result<(), String> {
     // Check length (Absolute system bounds)
     if code.is_empty() || code.len() > MAX_SHORT_CODE_LENGTH {
         return Err(format!(
-            "Short code must be between 1 and {} characters long",
-            MAX_SHORT_CODE_LENGTH
+            "Short code must be between 1 and {MAX_SHORT_CODE_LENGTH} characters long"
         ));
     }
 
@@ -123,7 +130,7 @@ pub fn validate_short_code(code: &str) -> Result<(), String> {
             return Err("Segment cannot start or end with a hyphen".to_string());
         }
         if RESERVED_CODES.contains(&segment.to_lowercase().as_str()) {
-            return Err(format!("Segment '{}' is reserved", segment));
+            return Err(format!("Segment '{segment}' is reserved"));
         }
     }
 

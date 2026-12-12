@@ -9,7 +9,7 @@ use crate::billing::polar::polar_client_from_env;
 use crate::services::ProductService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -27,7 +27,7 @@ use worker::*;
 pub async fn handle_admin_list_discounts(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list_discounts(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list_discounts(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -60,7 +60,7 @@ async fn inner_list_discounts(req: Request, ctx: RouteContext<()>) -> Result<Res
 pub async fn handle_admin_list_products(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list_products(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list_products(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -91,7 +91,7 @@ async fn inner_list_products(req: Request, ctx: RouteContext<()>) -> Result<Resp
 pub async fn handle_admin_sync_products(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_sync_products(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_sync_products(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -106,7 +106,7 @@ async fn inner_sync_products(req: Request, ctx: RouteContext<()>) -> Result<Resp
         .await
         .map_err(|_| AppError::Internal("Failed to fetch products from Polar".to_string()))?;
 
-    let count = products["items"].as_array().map(|a| a.len()).unwrap_or(0);
+    let count = products["items"].as_array().map_or(0, std::vec::Vec::len);
     Ok(Response::from_json(&serde_json::json!({
         "success": true,
         "message": "Products fetched successfully",
@@ -131,7 +131,7 @@ async fn inner_sync_products(req: Request, ctx: RouteContext<()>) -> Result<Resp
 pub async fn handle_admin_save_products(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_save_products(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_save_products(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -146,9 +146,9 @@ async fn inner_save_products(req: Request, ctx: RouteContext<()>) -> Result<Resp
     let products = ProductService::new()
         .sync_from_polar(&db, &polar)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to sync products: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to sync products: {e}")))?;
 
-    let count = products["items"].as_array().map(|a| a.len()).unwrap_or(0);
+    let count = products["items"].as_array().map_or(0, std::vec::Vec::len);
     Ok(Response::from_json(&serde_json::json!({
         "success": true,
         "message": "Products configuration saved and cached successfully",

@@ -34,30 +34,30 @@ pub enum TransferError {
 }
 
 impl TransferError {
-    pub fn status_code(&self) -> u16 {
+    pub const fn status_code(&self) -> u16 {
         match self {
-            TransferError::NotFound(_) => 404,
-            TransferError::Forbidden(_) => 403,
-            TransferError::BadRequest(_) => 400,
-            TransferError::Gone(_) => 410,
-            TransferError::Internal(_) => 500,
+            Self::NotFound(_) => 404,
+            Self::Forbidden(_) => 403,
+            Self::BadRequest(_) => 400,
+            Self::Gone(_) => 410,
+            Self::Internal(_) => 500,
         }
     }
 
-    pub fn message(&self) -> &str {
+    pub const fn message(&self) -> &str {
         match self {
-            TransferError::NotFound(m)
-            | TransferError::Forbidden(m)
-            | TransferError::BadRequest(m)
-            | TransferError::Gone(m)
-            | TransferError::Internal(m) => m.as_str(),
+            Self::NotFound(m)
+            | Self::Forbidden(m)
+            | Self::BadRequest(m)
+            | Self::Gone(m)
+            | Self::Internal(m) => m.as_str(),
         }
     }
 }
 
 impl From<worker::Error> for TransferError {
     fn from(e: worker::Error) -> Self {
-        TransferError::Internal(e.to_string())
+        Self::Internal(e.to_string())
     }
 }
 
@@ -76,7 +76,7 @@ pub struct TransferInfo {
 pub struct OwnershipTransferService;
 
 impl OwnershipTransferService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -212,7 +212,7 @@ impl OwnershipTransferService {
             .await?
             .ok_or_else(|| TransferError::NotFound("Transfer not found".to_string()))?;
 
-        self.validate_pending(&action)?;
+        Self::validate_pending(&action)?;
 
         let payload: BillingTransferPayload = serde_json::from_str(&action.payload)
             .map_err(|e| TransferError::Internal(e.to_string()))?;
@@ -229,9 +229,7 @@ impl OwnershipTransferService {
             billing_account_id: payload.billing_account_id,
             billing_account_tier: ba.tier,
             from_user_name: from_user.as_ref().and_then(|u| u.name.clone()),
-            from_user_email: from_user
-                .map(|u| u.email)
-                .unwrap_or_else(|| "unknown".to_string()),
+            from_user_email: from_user.map_or_else(|| "unknown".to_string(), |u| u.email),
             to_email: action.to_email,
             expires_at: action.expires_at,
         })
@@ -261,7 +259,7 @@ impl OwnershipTransferService {
             .await?
             .ok_or_else(|| TransferError::NotFound("Transfer not found".to_string()))?;
 
-        self.validate_pending(&action)?;
+        Self::validate_pending(&action)?;
 
         // Email must match.
         if action.to_email.to_lowercase() != acceptor_email.to_lowercase() {
@@ -292,21 +290,18 @@ impl OwnershipTransferService {
         let ba = billing_repo
             .get_by_id(db, &payload.billing_account_id)
             .await?;
-        let tier = ba.as_ref().map(|b| b.tier.as_str()).unwrap_or("free");
+        let tier = ba.as_ref().map_or("free", |b| b.tier.as_str());
 
         let dashboard_url = format!("{}/dashboard", get_frontend_url(env));
 
         for (recipient_email, recipient_name, is_new_owner) in [
             (
-                former_owner
-                    .as_ref()
-                    .map(|u| u.email.as_str())
-                    .unwrap_or(""),
+                former_owner.as_ref().map_or("", |u| u.email.as_str()),
                 former_owner.as_ref().and_then(|u| u.name.as_deref()),
                 false,
             ),
             (
-                new_owner.as_ref().map(|u| u.email.as_str()).unwrap_or(""),
+                new_owner.as_ref().map_or("", |u| u.email.as_str()),
                 new_owner.as_ref().and_then(|u| u.name.as_deref()),
                 true,
             ),
@@ -396,7 +391,7 @@ impl OwnershipTransferService {
         db: &D1Database,
         ba_id: &str,
         to_user_id: &str,
-        _admin_id: &str,
+        admin_id: &str,
     ) -> Result<(), TransferError> {
         let billing_repo = BillingRepository::new();
         let pending_repo = PendingActionsRepository::new();
@@ -437,7 +432,7 @@ impl OwnershipTransferService {
                 "billing_account_id": ba_id,
                 "from_user_id": ba.owner_user_id,
                 "to_user_id": to_user_id,
-                "admin_id": _admin_id,
+                "admin_id": admin_id,
                 "level": "info"
             })
         );
@@ -473,7 +468,7 @@ impl OwnershipTransferService {
     }
 
     /// Validate that a pending action is still open (not expired, accepted, or cancelled).
-    fn validate_pending(&self, action: &PendingAction) -> Result<(), TransferError> {
+    fn validate_pending(action: &PendingAction) -> Result<(), TransferError> {
         let now = now_timestamp();
 
         if action.cancelled_at.is_some() {
@@ -579,11 +574,10 @@ impl OwnershipTransferService {
         if former_owner_needs_new_ba && let Some(ref user) = former_user {
             let new_ba = billing_repo.create(db, from_user_id, "free").await?;
 
-            let personal_org_name = user
-                .name
-                .as_deref()
-                .map(|n| format!("{n}'s Workspace"))
-                .unwrap_or_else(|| "Personal Workspace".to_string());
+            let personal_org_name = user.name.as_deref().map_or_else(
+                || "Personal Workspace".to_string(),
+                |n| format!("{n}'s Workspace"),
+            );
 
             let new_org = org_repo
                 .create_with_billing_account(db, &personal_org_name, from_user_id, &new_ba.id)
@@ -631,7 +625,7 @@ impl OwnershipTransferService {
 
         Ok(rows
             .iter()
-            .filter_map(|v| v["id"].as_str().map(|s| s.to_string()))
+            .filter_map(|v| v["id"].as_str().map(std::string::ToString::to_string))
             .collect())
     }
 

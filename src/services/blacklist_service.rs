@@ -2,7 +2,7 @@
 ///
 /// Handles checking URLs against the blacklist and cascading blocks to
 /// all existing links that match a newly-added blacklist entry.
-/// Orchestrates BlacklistRepository, LinkRepository, and ReportRepository.
+/// Orchestrates `BlacklistRepository`, `LinkRepository`, and `ReportRepository`.
 use crate::repositories::{BlacklistRepository, LinkRepository, ReportRepository};
 use crate::utils::AppError;
 use worker::console_log;
@@ -14,7 +14,7 @@ use worker::kv::KvStore;
 pub struct BlacklistService;
 
 impl BlacklistService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -55,7 +55,7 @@ impl BlacklistService {
                     db,
                     &link.id,
                     "reviewed",
-                    &format!("Action taken: Blocked {} ({})", match_type, destination),
+                    &format!("Action taken: Blocked {match_type} ({destination})"),
                     acted_by,
                 )
                 .await

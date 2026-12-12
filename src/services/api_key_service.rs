@@ -17,7 +17,7 @@ use worker::d1::D1Database;
 pub struct ApiKeyService;
 
 impl ApiKeyService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -68,8 +68,7 @@ impl ApiKeyService {
             for req_org in &requested_org_ids {
                 if !user_org_ids.contains(req_org) {
                     return Err(worker::Error::RustError(format!(
-                        "Organization '{}' is not in your membership list",
-                        req_org
+                        "Organization '{req_org}' is not in your membership list"
                     )));
                 }
             }
@@ -98,13 +97,16 @@ impl ApiKeyService {
         .await?;
 
         // --- Persist org scope ---
-        let org_id_refs: Vec<&str> = final_org_ids.iter().map(|s| s.as_str()).collect();
+        let org_id_refs: Vec<&str> = final_org_ids
+            .iter()
+            .map(std::string::String::as_str)
+            .collect();
         repo.set_key_orgs(db, &key_id, &org_id_refs).await?;
 
         Ok((key_id, raw_token, hint, now, expires_at, final_org_ids))
     }
 
-    /// List active API keys for the given user (includes org_ids per key).
+    /// List active API keys for the given user (includes `org_ids` per key).
     pub async fn list(&self, db: &D1Database, user_id: &str) -> Result<Vec<ApiKeyRecord>> {
         ApiKeyRepository::new().list_for_user(db, user_id).await
     }
@@ -155,13 +157,15 @@ impl ApiKeyService {
         for req_org in &new_org_ids {
             if !user_org_ids.contains(req_org) {
                 return Err(worker::Error::RustError(format!(
-                    "Organization '{}' is not in your membership list",
-                    req_org
+                    "Organization '{req_org}' is not in your membership list"
                 )));
             }
         }
 
-        let org_refs: Vec<&str> = new_org_ids.iter().map(|s| s.as_str()).collect();
+        let org_refs: Vec<&str> = new_org_ids
+            .iter()
+            .map(std::string::String::as_str)
+            .collect();
         ApiKeyRepository::new()
             .set_key_orgs(db, key_id, &org_refs)
             .await

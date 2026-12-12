@@ -1,3 +1,5 @@
+use subtle::ConstantTimeEq;
+
 /// Cryptographic utilities for security-critical operations
 ///
 /// Verifies a Polar webhook signature (HMAC-SHA256).
@@ -5,6 +7,10 @@
 /// Standard Webhooks signs: `<webhook-id>.<webhook-timestamp>.<body>`
 /// The secret is base64-encoded (optionally prefixed with `whsec_`).
 /// The `webhook-signature` header contains space-separated `v1,<base64>` signatures.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn verify_polar_webhook_signature(
     body: &[u8],
     webhook_id: &str,
@@ -26,10 +32,10 @@ pub fn verify_polar_webhook_signature(
     // The signed content is: "<webhook-id>.<webhook-timestamp>.<body>"
     // Note: webhook-timestamp is already a unix integer string, used as-is
     let body_str = String::from_utf8_lossy(body);
-    let to_sign = format!("{}.{}.{}", webhook_id, webhook_timestamp, body_str);
+    let to_sign = format!("{webhook_id}.{webhook_timestamp}.{body_str}");
 
     let mut mac = Hmac::<Sha256>::new_from_slice(&secret_bytes)
-        .map_err(|e| format!("Invalid HMAC key: {}", e))?;
+        .map_err(|e| format!("Invalid HMAC key: {e}"))?;
     mac.update(to_sign.as_bytes());
     let computed_bytes = mac.finalize().into_bytes();
 
@@ -38,11 +44,8 @@ pub fn verify_polar_webhook_signature(
     let computed_b64 = encode_base64(&computed_bytes);
 
     // The signature header is a space-separated list of "v1,<base64>" signatures
-    use subtle::ConstantTimeEq;
     for sig_entry in signature_header.split(' ') {
-        let sig_b64 = if let Some(b) = sig_entry.strip_prefix("v1,") {
-            b
-        } else {
+        let Some(sig_b64) = sig_entry.strip_prefix("v1,") else {
             continue; // skip unknown versions (e.g. v1a for asymmetric)
         };
 
@@ -61,14 +64,14 @@ fn encode_base64(bytes: &[u8]) -> String {
     let mut result = String::new();
     let mut i = 0;
     while i < bytes.len() {
-        let b0 = bytes[i] as u32;
+        let b0 = u32::from(bytes[i]);
         let b1 = if i + 1 < bytes.len() {
-            bytes[i + 1] as u32
+            u32::from(bytes[i + 1])
         } else {
             0
         };
         let b2 = if i + 2 < bytes.len() {
-            bytes[i + 2] as u32
+            u32::from(bytes[i + 2])
         } else {
             0
         };
@@ -124,6 +127,7 @@ fn encode_base64(bytes: &[u8]) -> String {
 ///     // Session IDs don't match - unauthorized
 /// }
 /// ```
+#[must_use]
 pub fn secure_compare(a: &str, b: &str) -> bool {
     // Length comparison is not secret - timing attacks on length are acceptable
     // This prevents unnecessary byte-by-byte comparison when lengths differ

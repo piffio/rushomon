@@ -1,5 +1,5 @@
 /// POST /api/orgs/:id/domains/:hostname/refresh
-/// Poll CF for SaaS to update the status of a pending custom domain.
+/// Poll CF for `SaaS` to update the status of a pending custom domain.
 /// If the domain is now active, also syncs KV entries for all active links in the org.
 use crate::auth;
 use crate::models::custom_domain::{
@@ -11,10 +11,12 @@ use crate::services::OrgService;
 use crate::utils::env::get_fallback_domain;
 use crate::utils::{AppError, cf_saas};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 pub async fn handle_refresh_domain(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(req, ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(req, ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -23,12 +25,12 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let hostname = ctx
         .param("hostname")
         .ok_or_else(|| AppError::BadRequest("Missing hostname".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
@@ -57,28 +59,25 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
 
     let cf_result = cf_saas::get_custom_hostname(&ctx.env, cf_hostname_id)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to poll Cloudflare: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to poll Cloudflare: {e}")))?;
 
-    let new_status = if let Some(ref cf) = cf_result {
-        match cf.status.as_str() {
+    let new_status = cf_result
+        .as_ref()
+        .map_or("pending", |cf| match cf.status.as_str() {
             "active" => STATUS_ACTIVE,
             "pending" | "pending_validation" => "pending",
             _ => "failed",
-        }
-    } else {
-        "pending"
-    };
+        });
 
     // Determine SSL status from Cloudflare response
-    let new_ssl_status = if let Some(ref cf) = cf_result {
-        match cf.ssl.status.as_str() {
-            "active" => SSL_STATUS_ACTIVE,
-            "pending_validation" | "pending" | "initializing" => SSL_STATUS_PENDING,
-            _ => SSL_STATUS_FAILED,
-        }
-    } else {
-        SSL_STATUS_PENDING
-    };
+    let new_ssl_status =
+        cf_result
+            .as_ref()
+            .map_or(SSL_STATUS_PENDING, |cf| match cf.ssl.status.as_str() {
+                "active" => SSL_STATUS_ACTIVE,
+                "pending_validation" | "pending" | "initializing" => SSL_STATUS_PENDING,
+                _ => SSL_STATUS_FAILED,
+            });
 
     // Persist updated status
     domain_repo
@@ -169,7 +168,7 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
     }))?)
 }
 
-/// Write {hostname}:{short_code} KV entries for all active links in the org.
+/// Write {`hostname}:{short_code`} KV entries for all active links in the org.
 async fn sync_kv_for_domain(
     ctx: &RouteContext<()>,
     db: &D1Database,

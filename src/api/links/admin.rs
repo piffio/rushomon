@@ -2,7 +2,7 @@ use crate::auth;
 use crate::models::link::LinkStatus;
 use crate::services::LinkService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -26,7 +26,7 @@ use worker::*;
 pub async fn handle_admin_list_links(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_admin_list_links(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_admin_list_links(
@@ -38,7 +38,7 @@ async fn inner_admin_list_links(
 
     let url = req
         .url()
-        .map_err(|e| crate::utils::AppError::Internal(format!("Invalid URL: {}", e)))?;
+        .map_err(|e| crate::utils::AppError::Internal(format!("Invalid URL: {e}")))?;
     let page: i64 = url
         .query()
         .and_then(|q| {
@@ -59,8 +59,6 @@ async fn inner_admin_list_links(
         })
         .unwrap_or(50)
         .min(100);
-
-    let _offset = (page - 1) * limit;
 
     let org_filter = url.query().and_then(|q| {
         q.split('&')
@@ -102,7 +100,7 @@ async fn inner_admin_list_links(
         "page": page,
         "limit": limit,
     }))
-    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {}", e)))
+    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {e}")))
 }
 
 #[utoipa::path(
@@ -125,7 +123,7 @@ pub async fn handle_admin_update_link_status(
 ) -> Result<Response> {
     Ok(inner_admin_update_link_status(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_admin_update_link_status(
@@ -138,12 +136,12 @@ async fn inner_admin_update_link_status(
     let link_id = ctx
         .param("id")
         .ok_or_else(|| crate::utils::AppError::BadRequest("Missing link ID".to_string()))?
-        .to_string();
+        .clone();
 
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| crate::utils::AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| crate::utils::AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let status = match body.get("status").and_then(|s| s.as_str()) {
         Some(s) if s == "active" || s == "disabled" || s == "blocked" => s.to_string(),
@@ -183,7 +181,7 @@ async fn inner_admin_update_link_status(
         "success": true,
         "message": format!("Link status updated to {}", status)
     }))
-    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {}", e)))
+    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {e}")))
 }
 
 #[utoipa::path(
@@ -203,7 +201,7 @@ async fn inner_admin_update_link_status(
 pub async fn handle_admin_delete_link(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_admin_delete_link(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_admin_delete_link(
@@ -216,7 +214,7 @@ async fn inner_admin_delete_link(
     let link_id = ctx
         .param("id")
         .ok_or_else(|| crate::utils::AppError::BadRequest("Missing link ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let kv = ctx.kv("URL_MAPPINGS")?;
@@ -228,7 +226,7 @@ async fn inner_admin_delete_link(
         "success": true,
         "message": "Link deleted successfully"
     }))
-    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {}", e)))
+    .map_err(|e| crate::utils::AppError::Internal(format!("JSON error: {e}")))
 }
 
 #[utoipa::path(
@@ -258,7 +256,7 @@ pub async fn handle_admin_sync_link_kv(req: Request, ctx: RouteContext<()>) -> R
     let link_id = ctx
         .param("id")
         .ok_or_else(|| Error::RustError("Missing link ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let kv = ctx.kv("URL_MAPPINGS")?;

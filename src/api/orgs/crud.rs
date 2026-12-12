@@ -9,7 +9,7 @@ use crate::repositories::OrgRepository;
 use crate::services::OrgService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     post,
@@ -28,7 +28,7 @@ use worker::*;
 pub async fn handle_create_org(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_create_org(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_create_org(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -79,8 +79,7 @@ async fn inner_create_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
     let scheme = if domain.starts_with("localhost") {
         "http"
     } else {
@@ -116,7 +115,7 @@ async fn inner_create_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
 pub async fn handle_get_org(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_org(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_org(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -125,7 +124,7 @@ async fn inner_get_org(req: Request, ctx: RouteContext<()>) -> Result<Response, 
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let service = OrgService::new();
@@ -187,7 +186,7 @@ async fn inner_get_org(req: Request, ctx: RouteContext<()>) -> Result<Response, 
 pub async fn handle_update_org(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_update_org(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update_org(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -196,7 +195,7 @@ async fn inner_update_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let service = OrgService::new();
@@ -272,7 +271,7 @@ async fn inner_update_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
 pub async fn handle_delete_org(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_delete_org(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_delete_org(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -281,7 +280,7 @@ async fn inner_delete_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let kv = ctx.kv("URL_MAPPINGS")?;
@@ -348,8 +347,7 @@ async fn inner_delete_org(mut req: Request, ctx: RouteContext<()>) -> Result<Res
     let domain = ctx
         .env
         .var("DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "localhost:8787".to_string());
+        .map_or_else(|_| "localhost:8787".to_string(), |v| v.to_string());
     let scheme = if domain.starts_with("localhost") {
         "http"
     } else {

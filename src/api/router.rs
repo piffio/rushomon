@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
-use worker::*;
+use worker::{Env, Error, Request, Response, Result, Router, Url};
 
 // Thread-local storage for deferred analytics futures from redirect handlers.
 // Workers are single-threaded, so thread_local is safe and avoids passing Context through the Router.
@@ -31,7 +31,7 @@ pub async fn run(req: Request, env: Env, is_frontend_domain: bool) -> Result<Res
             let code = route_ctx
                 .param("code")
                 .ok_or_else(|| Error::RustError("Missing short code".to_string()))?
-                .to_string();
+                .clone();
 
             // Skip API routes and known frontend routes on the frontend domain.
             // Frontend routes (dashboard, auth, settings, admin) must not be
@@ -70,7 +70,7 @@ pub async fn run(req: Request, env: Env, is_frontend_domain: bool) -> Result<Res
             let code = route_ctx
                 .param("code")
                 .ok_or_else(|| Error::RustError("Missing short code".to_string()))?
-                .to_string();
+                .clone();
 
             if code.starts_with("api") {
                 return Response::error("Not found", 404);
@@ -470,7 +470,7 @@ pub async fn run(req: Request, env: Env, is_frontend_domain: bool) -> Result<Res
             let request_host = req
                 .url()
                 .ok()
-                .and_then(|u| u.host_str().map(|h| h.to_string()))
+                .and_then(|u| u.host_str().map(std::string::ToString::to_string))
                 .unwrap_or_default();
             if request_host == fallback_domain {
                 return Response::error("Not found", 404);

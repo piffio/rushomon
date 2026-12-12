@@ -8,7 +8,7 @@ use crate::repositories::BlacklistRepository;
 use crate::services::BlacklistService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     post,
@@ -29,7 +29,7 @@ pub async fn handle_admin_block_destination(
 ) -> Result<Response> {
     Ok(inner_block(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -39,7 +39,7 @@ async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response
     let body: serde_json::Value = req
         .json()
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {}", e)))?;
+        .map_err(|e| AppError::BadRequest(format!("Invalid JSON: {e}")))?;
 
     let destination = body
         .get("destination")
@@ -66,35 +66,32 @@ async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response
                     serde_json::json!({
                         "event": "url_normalize_failed",
                         "url": destination,
-                        "error": e.to_string(),
+                        "error": e,
                         "level": "warn"
                     })
                 );
                 destination.clone()
             }
         }
+    } else if let Ok(url) = url::Url::parse(&destination) {
+        url.host_str().unwrap_or(&destination).to_string()
     } else {
-        match url::Url::parse(&destination) {
-            Ok(url) => url.host_str().unwrap_or(&destination).to_string(),
-            Err(_) => {
-                console_log!(
-                    "{}",
-                    serde_json::json!({
-                        "event": "domain_extract_failed",
-                        "url": destination,
-                        "level": "warn"
-                    })
-                );
-                let without_protocol = destination
-                    .trim_start_matches("http://")
-                    .trim_start_matches("https://");
-                without_protocol
-                    .split('/')
-                    .next()
-                    .unwrap_or(without_protocol)
-                    .to_string()
-            }
-        }
+        console_log!(
+            "{}",
+            serde_json::json!({
+                "event": "domain_extract_failed",
+                "url": destination,
+                "level": "warn"
+            })
+        );
+        let without_protocol = destination
+            .trim_start_matches("http://")
+            .trim_start_matches("https://");
+        without_protocol
+            .split('/')
+            .next()
+            .unwrap_or(without_protocol)
+            .to_string()
     };
 
     let reason = body
@@ -153,7 +150,7 @@ async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response
 pub async fn handle_admin_get_blacklist(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_list(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_list(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -186,7 +183,7 @@ pub async fn handle_admin_remove_blacklist(
 ) -> Result<Response> {
     Ok(inner_remove(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_remove(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -196,7 +193,7 @@ async fn inner_remove(req: Request, ctx: RouteContext<()>) -> Result<Response, A
     let id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing blacklist entry ID".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let repo = BlacklistRepository::new();

@@ -1,7 +1,7 @@
 /// User Repository
 ///
 /// Data access layer for user records in D1.
-/// Note: Session data is stored in KV and managed via auth::session.
+/// Note: Session data is stored in KV and managed via `auth::session`.
 use crate::models::link::Link;
 use crate::models::user::{CreateUserData, User};
 use crate::utils::now_timestamp;
@@ -31,12 +31,12 @@ pub struct UserWithBillingInfo {
 pub struct UserRepository;
 
 impl UserRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// Create or update a user from OAuth data.
-    /// If user exists (by oauth_provider + oauth_id), updates email/name/avatar.
+    /// If user exists (by `oauth_provider` + `oauth_id`), updates email/name/avatar.
     /// If not, creates new user with admin role if first user, otherwise member.
     pub async fn create_or_update(
         &self,
@@ -191,21 +191,29 @@ impl UserRepository {
                 Some(UserWithBillingInfo {
                     id: row["id"].as_str()?.to_string(),
                     email: row["email"].as_str()?.to_string(),
-                    name: row["name"].as_str().map(|s| s.to_string()),
-                    avatar_url: row["avatar_url"].as_str().map(|s| s.to_string()),
+                    name: row["name"].as_str().map(std::string::ToString::to_string),
+                    avatar_url: row["avatar_url"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
                     oauth_provider: row["oauth_provider"].as_str()?.to_string(),
                     oauth_id: row["oauth_id"].as_str()?.to_string(),
                     org_id: row["org_id"].as_str()?.to_string(),
                     role: row["role"].as_str()?.to_string(),
                     created_at: row["created_at"].as_f64()? as i64,
                     suspended_at: row["suspended_at"].as_f64().map(|v| v as i64),
-                    suspension_reason: row["suspension_reason"].as_str().map(|s| s.to_string()),
-                    suspended_by: row["suspended_by"].as_str().map(|s| s.to_string()),
+                    suspension_reason: row["suspension_reason"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
+                    suspended_by: row["suspended_by"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
                     last_login_at: row["last_login_at"].as_f64().map(|v| v as i64),
-                    billing_account_id: row["billing_account_id"].as_str().map(|s| s.to_string()),
+                    billing_account_id: row["billing_account_id"]
+                        .as_str()
+                        .map(std::string::ToString::to_string),
                     billing_account_tier: row["billing_account_tier"]
                         .as_str()
-                        .map(|s| s.to_string()),
+                        .map(std::string::ToString::to_string),
                 })
             })
             .collect();
@@ -219,9 +227,7 @@ impl UserRepository {
             .prepare("SELECT COUNT(*) as count FROM users")
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result
-            .map(|v| v["count"].as_f64().unwrap_or(0.0) as i64)
-            .unwrap_or(0))
+        Ok(result.map_or(0, |v| v["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Number of users with the `admin` role.
@@ -230,9 +236,7 @@ impl UserRepository {
             .prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'")
             .first::<serde_json::Value>(None)
             .await?;
-        Ok(result
-            .map(|v| v["count"].as_f64().unwrap_or(0.0) as i64)
-            .unwrap_or(0))
+        Ok(result.map_or(0, |v| v["count"].as_f64().unwrap_or(0.0) as i64))
     }
 
     /// Returns true if `user_id` is the only admin remaining in `org_id`.
@@ -254,7 +258,7 @@ impl UserRepository {
         let count = result
             .as_ref()
             .and_then(|v| v.get("admin_count"))
-            .and_then(|c| c.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
         Ok(count == 0)
     }
@@ -401,8 +405,7 @@ impl UserRepository {
         Ok(result
             .meta()?
             .and_then(|m| m.changes)
-            .map(|c| c as i64)
-            .unwrap_or(0))
+            .map_or(0, |c| c as i64))
     }
 
     /// Update the last login timestamp for a user.

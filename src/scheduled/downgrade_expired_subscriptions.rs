@@ -5,7 +5,9 @@
 
 use crate::services::SubscriptionService;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{
+    Env, ScheduleContext, ScheduledEvent, console_error, console_log, console_warn, event,
+};
 
 /// Scheduled handler for subscription downgrade and webhook cleanup.
 /// Called by Cloudflare Cron Triggers.

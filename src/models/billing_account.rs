@@ -20,7 +20,7 @@ pub struct BillingAccount {
     /// Polar customer ID for the billing account
     #[schema(example = "cust_abc123")]
     pub provider_customer_id: Option<String>,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
 }
 

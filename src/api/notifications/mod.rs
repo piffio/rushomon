@@ -8,7 +8,7 @@ use crate::repositories::notification_preferences_repository::{
     NotificationPreferences, NotificationPreferencesRepository,
 };
 use serde::Deserialize;
-use worker::*;
+use worker::{D1Database, Request, Response, Result, RouteContext, console_error, console_log};
 
 #[utoipa::path(
     get,

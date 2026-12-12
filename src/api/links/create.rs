@@ -7,7 +7,7 @@ use crate::services::{LinkService, SettingsService};
 use crate::utils::validate_and_normalize_tags;
 use crate::utils::{now_timestamp, validate_short_code, validate_url};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     post,
@@ -83,7 +83,7 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     let raw_body: serde_json::Value = match req.json().await {
         Ok(body) => body,
         Err(e) => {
-            return Response::error(format!("Invalid JSON: {}", e), 400);
+            return Response::error(format!("Invalid JSON: {e}"), 400);
         }
     };
 
@@ -106,8 +106,7 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
             if !expected_fields.contains(&field_name.as_str()) {
                 return Response::error(
                     format!(
-                        "Unknown field '{}'. Expected fields: destination_url, short_code (optional), title (optional), expires_at (optional), tags (optional), utm_params (optional, Pro+), forward_query_params (optional, Pro+), redirect_type (optional, defaults to 301), ios_url (optional, Business+), android_url (optional, Business+), desktop_url (optional, Business+)",
-                        field_name
+                        "Unknown field '{field_name}'. Expected fields: destination_url, short_code (optional), title (optional), expires_at (optional), tags (optional), utm_params (optional, Pro+), forward_query_params (optional, Pro+), redirect_type (optional, defaults to 301), ios_url (optional, Business+), android_url (optional, Business+), desktop_url (optional, Business+)"
                     ),
                     400,
                 );
@@ -120,14 +119,14 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     let body: CreateLinkRequest = match serde_json::from_value(raw_body) {
         Ok(body) => body,
         Err(e) => {
-            return Response::error(format!("Invalid request format: {}", e), 400);
+            return Response::error(format!("Invalid request format: {e}"), 400);
         }
     };
 
     let destination_url = match validate_url(&body.destination_url) {
         Ok(url) => url,
         Err(e) => {
-            return Response::error(format!("Invalid destination URL: {}", e), 400);
+            return Response::error(format!("Invalid destination URL: {e}"), 400);
         }
     };
 
@@ -141,10 +140,7 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         return Response::error("Title must be 200 characters or less", 400);
     }
 
-    let allow_custom = limits
-        .as_ref()
-        .map(|l| l.allow_custom_short_code)
-        .unwrap_or(false);
+    let allow_custom = limits.as_ref().is_some_and(|l| l.allow_custom_short_code);
     if body.short_code.is_some() && !allow_custom {
         return Response::error(
             "Custom short codes are not available on the free tier. Upgrade to Pro.",
@@ -154,18 +150,14 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
 
     let is_pro_or_above = quota_ctx.is_pro_or_above();
 
-    let wants_pro_features = body
-        .utm_params
-        .as_ref()
-        .map(|u| !u.is_empty())
-        .unwrap_or(false)
+    let wants_pro_features = body.utm_params.as_ref().is_some_and(|u| !u.is_empty())
         || body.forward_query_params.is_some()
         || body.redirect_type != "301";
     if wants_pro_features && !is_pro_or_above {
-        let error_msg = if body.redirect_type != "301" {
-            "Custom redirect types (307) require a Pro plan or above."
-        } else {
+        let error_msg = if body.redirect_type == "301" {
             "UTM parameters and query parameter forwarding require a Pro plan or above."
+        } else {
+            "Custom redirect types (307) require a Pro plan or above."
         };
         return Response::error(error_msg, 403);
     }
@@ -173,10 +165,7 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
     // Check device routing tier requirement
     let wants_device_routing =
         body.ios_url.is_some() || body.android_url.is_some() || body.desktop_url.is_some();
-    let allow_device_routing = limits
-        .as_ref()
-        .map(|l| l.allow_device_routing)
-        .unwrap_or(false);
+    let allow_device_routing = limits.as_ref().is_some_and(|l| l.allow_device_routing);
     if wants_device_routing && !allow_device_routing {
         return Response::error(
             "Device-based routing is available on Business tier and above.",
@@ -192,7 +181,7 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
             .get_by_hostname_and_org(&db, hostname, org_id)
             .await
             .map_err(|e| {
-                worker::Error::RustError(format!("Failed to query custom domains: {:?}", e))
+                worker::Error::RustError(format!("Failed to query custom domains: {e:?}"))
             })?;
 
         match domain {
@@ -230,9 +219,9 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         match validate_short_code(&custom_code) {
             Ok(code) => code,
             Err(e) => {
-                return Response::error(format!("Invalid short code: {}", e), 400);
+                return Response::error(format!("Invalid short code: {e}"), 400);
             }
-        };
+        }
 
         if custom_code.len() < lengths.effective_custom_min {
             return Response::error(
@@ -296,11 +285,11 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
 
     let link = Link {
         id: link_id.clone(),
-        org_id: org_id.to_string(),
+        org_id: org_id.clone(),
         short_code: short_code.clone(),
         destination_url: destination_url.clone(),
         title: body.title,
-        created_by: user_id.to_string(),
+        created_by: user_id.clone(),
         created_at: now,
         updated_at: None,
         expires_at: body.expires_at,

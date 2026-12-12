@@ -38,7 +38,7 @@ fn generate_request_fingerprint(req: &Request) -> String {
         .flatten()
         .unwrap_or_default();
 
-    let combined = format!("{}|{}|{}", user_agent, ip, accept_language);
+    let combined = format!("{user_agent}|{ip}|{accept_language}");
     let mut hasher = Sha256::new();
     hasher.update(combined.as_bytes());
     hex::encode(hasher.finalize())
@@ -63,6 +63,10 @@ pub struct OAuthTokens {
 }
 
 /// Initiates an OAuth flow for the given provider
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn initiate_oauth(
     req: &Request,
     kv: &KvStore,
@@ -95,9 +99,9 @@ pub async fn initiate_oauth(
         redirect,
     };
 
-    let key = format!("oauth_state:{}", state);
+    let key = format!("oauth_state:{state}");
     let value = serde_json::to_string(&state_data)
-        .map_err(|e| Error::RustError(format!("Failed to serialize OAuth state: {}", e)))?;
+        .map_err(|e| Error::RustError(format!("Failed to serialize OAuth state: {e}")))?;
 
     kv.put(&key, value)?
         .expiration_ttl(OAUTH_STATE_TTL_SECONDS)
@@ -117,7 +121,7 @@ pub async fn initiate_oauth(
 
     // Add response_type=code for providers that require it (Google)
     let auth_url = if provider.name == "google" {
-        format!("{}&response_type=code&access_type=offline", auth_url)
+        format!("{auth_url}&response_type=code&access_type=offline")
     } else {
         auth_url
     };
@@ -125,12 +129,16 @@ pub async fn initiate_oauth(
     Response::redirect(
         auth_url
             .parse()
-            .map_err(|e| Error::RustError(format!("Invalid OAuth URL: {}", e)))?,
+            .map_err(|e| Error::RustError(format!("Invalid OAuth URL: {e}")))?,
     )
 }
 
 /// Handles the OAuth callback — provider-agnostic entry point.
 /// Reads the provider from stored KV state, dispatches to the correct token/user fetcher.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn handle_oauth_callback(
     req: &Request,
     code: String,
@@ -140,21 +148,18 @@ pub async fn handle_oauth_callback(
     env: &Env,
 ) -> Result<(User, Organization, OAuthTokens, Option<String>)> {
     // Validate state from KV
-    let key = format!("oauth_state:{}", state);
+    let key = format!("oauth_state:{state}");
     let stored_state = kv.get(&key).text().await?;
 
-    let stored_state_value = match stored_state {
-        Some(value) => value,
-        None => {
-            return Err(Error::RustError(
-                "Invalid or expired OAuth state".to_string(),
-            ));
-        }
+    let Some(stored_state_value) = stored_state else {
+        return Err(Error::RustError(
+            "Invalid or expired OAuth state".to_string(),
+        ));
     };
 
     // Parse stored state data
     let state_data: OAuthState = serde_json::from_str(&stored_state_value)
-        .map_err(|e| Error::RustError(format!("Failed to parse OAuth state: {}", e)))?;
+        .map_err(|e| Error::RustError(format!("Failed to parse OAuth state: {e}")))?;
 
     // Constant-time comparison to prevent timing attacks on OAuth state
     if !crate::utils::secure_compare(&state_data.state, &state) {
@@ -194,7 +199,7 @@ pub async fn handle_oauth_callback(
     } else {
         "https"
     };
-    let redirect_uri = format!("{}://{}/api/auth/callback", scheme, domain);
+    let redirect_uri = format!("{scheme}://{domain}/api/auth/callback");
 
     // Dispatch to provider-specific token exchange and user fetch
     let normalized_user = match state_data.provider.as_str() {
@@ -236,8 +241,7 @@ pub async fn handle_oauth_callback(
         }
         unknown => {
             return Err(Error::RustError(format!(
-                "Unknown OAuth provider: {}",
-                unknown
+                "Unknown OAuth provider: {unknown}"
             )));
         }
     };
@@ -280,7 +284,7 @@ pub async fn handle_oauth_callback(
 /// Creates or retrieves a user based on normalized provider profile.
 ///
 /// Account linking strategy (v1):
-/// 1. Look up by (provider, provider_id) → exact match → update profile, return
+/// 1. Look up by (provider, `provider_id`) → exact match → update profile, return
 /// 2. Look up by email → match found → update provider info + profile (link accounts), return same user/org
 /// 3. No match → new signup flow
 async fn create_or_get_user(
@@ -401,19 +405,18 @@ async fn create_or_get_user(
     }
 
     // Derive org name from display name or email prefix
-    let org_name = normalized_user
-        .name
-        .clone()
-        .map(|n| format!("{}'s Organization", n))
-        .unwrap_or_else(|| {
+    let org_name = normalized_user.name.clone().map_or_else(
+        || {
             let email_prefix = normalized_user
                 .email
                 .split('@')
                 .next()
                 .unwrap_or("user")
                 .to_string();
-            format!("{}'s Organization", email_prefix)
-        });
+            format!("{email_prefix}'s Organization")
+        },
+        |n| format!("{n}'s Organization"),
+    );
 
     // Create organization first (with temp user ID)
     let temp_user_id = uuid::Uuid::new_v4().to_string();
@@ -441,7 +444,13 @@ async fn create_or_get_user(
     // Update the billing account owner to the actual user ID
     let billing_repo = BillingRepository::new();
     billing_repo
-        .update_owner(db, org.billing_account_id.as_ref().unwrap(), &user.id)
+        .update_owner(
+            db,
+            org.billing_account_id.as_deref().ok_or_else(|| {
+                Error::RustError("Organization missing billing account".to_string())
+            })?,
+            &user.id,
+        )
         .await?;
 
     Ok((user, org))

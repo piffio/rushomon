@@ -13,7 +13,7 @@ pub struct Organization {
     pub name: String,
     #[schema(example = "my-org")]
     pub slug: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
     #[schema(example = "user-789")]
     pub created_by: String,

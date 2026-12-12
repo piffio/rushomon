@@ -3,6 +3,7 @@ use serde::Deserialize;
 use worker::{Error, Fetch, Headers, Method, Request, RequestInit, Result, console_log};
 
 /// Check if an email is a GitHub noreply address
+#[must_use]
 pub fn is_noreply_email(email: &str) -> bool {
     email.ends_with("@users.noreply.github.com")
 }
@@ -67,6 +68,10 @@ pub struct GitHubTokenResponse {
 }
 
 /// Exchange authorization code for GitHub access token
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn exchange_code_for_token(
     code: &str,
     client_id: &str,
@@ -101,8 +106,7 @@ pub async fn exchange_code_for_token(
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
         return Err(Error::RustError(format!(
-            "GitHub token exchange failed: {}",
-            error_text
+            "GitHub token exchange failed: {error_text}"
         )));
     }
 
@@ -111,9 +115,13 @@ pub async fn exchange_code_for_token(
 }
 
 /// Fetch user emails from GitHub API
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn fetch_user_emails(access_token: &str) -> Result<Vec<GitHubEmail>> {
     let headers = Headers::new();
-    headers.set("Authorization", &format!("token {}", access_token))?;
+    headers.set("Authorization", &format!("token {access_token}"))?;
     headers.set("User-Agent", "Rushomon")?;
     headers.set("Accept", "application/vnd.github.v3+json")?;
 
@@ -129,8 +137,7 @@ pub async fn fetch_user_emails(access_token: &str) -> Result<Vec<GitHubEmail>> {
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
         return Err(Error::RustError(format!(
-            "GitHub emails fetch failed: {}",
-            error_text
+            "GitHub emails fetch failed: {error_text}"
         )));
     }
 
@@ -155,9 +162,13 @@ fn find_primary_email(emails: &[GitHubEmail]) -> Option<String> {
 }
 
 /// Fetch and normalize user profile from GitHub API
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<NormalizedUser> {
     let headers = Headers::new();
-    headers.set("Authorization", &format!("Bearer {}", access_token))?;
+    headers.set("Authorization", &format!("Bearer {access_token}"))?;
     headers.set("User-Agent", "Rushomon")?;
     headers.set("Accept", "application/json")?;
 
@@ -173,8 +184,7 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
         return Err(Error::RustError(format!(
-            "GitHub user fetch failed: {}",
-            error_text
+            "GitHub user fetch failed: {error_text}"
         )));
     }
 
@@ -182,16 +192,16 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
 
     // If email is not provided in the main user endpoint, fetch from emails endpoint
     let email = if github_user.email.is_none() {
-        match fetch_user_emails(access_token).await {
-            Ok(emails) => find_primary_email(&emails),
-            Err(_) => {
+        fetch_user_emails(access_token).await.map_or_else(
+            |_| {
                 // If fetching emails fails, log the error and fall back to noreply
                 console_log!(
                     "Failed to fetch user emails from GitHub, falling back to noreply email"
                 );
                 None
-            }
-        }
+            },
+            |emails| find_primary_email(&emails),
+        )
     } else {
         github_user.email.clone()
     };

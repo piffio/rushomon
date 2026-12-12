@@ -2,7 +2,7 @@ use crate::auth;
 use crate::repositories::BillingRepository;
 use crate::services::{AdminService, BillingService};
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     get,
@@ -162,6 +162,11 @@ pub async fn handle_admin_update_billing_account_tier(
     mut req: Request,
     ctx: RouteContext<()>,
 ) -> Result<Response> {
+    #[derive(serde::Deserialize)]
+    struct UpdateTierRequest {
+        tier: String,
+    }
+
     let user_ctx = match auth::authenticate_request(&req, &ctx).await {
         Ok(ctx) => ctx,
         Err(e) => return Ok(e.into_response()),
@@ -173,11 +178,6 @@ pub async fn handle_admin_update_billing_account_tier(
     let billing_account_id = ctx
         .param("id")
         .ok_or_else(|| Error::RustError("Missing billing account ID".to_string()))?;
-
-    #[derive(serde::Deserialize)]
-    struct UpdateTierRequest {
-        tier: String,
-    }
 
     let body: UpdateTierRequest = match req.json().await {
         Ok(b) => b,
@@ -200,7 +200,7 @@ pub async fn handle_admin_update_billing_account_tier(
         .update_billing_account_tier(&db, billing_account_id, &body.tier)
         .await
     {
-        Ok(_) => {
+        Ok(()) => {
             console_log!(
                 "{}",
                 serde_json::json!({
@@ -351,12 +351,11 @@ pub async fn handle_admin_list_billing_account_members(
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 
     // Resolve current owner so we can exclude them from the list.
-    let account = match BillingRepository::new()
+    let Some(account) = BillingRepository::new()
         .get_by_id(&db, billing_account_id)
         .await?
-    {
-        Some(a) => a,
-        None => return Response::error("Billing account not found", 404),
+    else {
+        return Response::error("Billing account not found", 404);
     };
 
     match BillingRepository::new()

@@ -6,7 +6,7 @@ use crate::auth;
 use crate::services::OrgService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     get,
@@ -27,7 +27,7 @@ use worker::*;
 pub async fn handle_get_org_settings(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_get_org_settings(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_get_org_settings(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -36,7 +36,7 @@ async fn inner_get_org_settings(req: Request, ctx: RouteContext<()>) -> Result<R
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let settings = OrgService::new()
@@ -66,7 +66,7 @@ async fn inner_get_org_settings(req: Request, ctx: RouteContext<()>) -> Result<R
 pub async fn handle_update_org_settings(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_update_org_settings(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_update_org_settings(
@@ -78,7 +78,7 @@ async fn inner_update_org_settings(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
 
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
 

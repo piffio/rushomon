@@ -49,7 +49,7 @@ pub struct PortalSession {
 pub struct BillingService;
 
 impl BillingService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -66,34 +66,33 @@ impl BillingService {
         let repo = BillingRepository::new();
         let org_repo = OrgRepository::new();
 
-        let billing_account = match repo.get_owned_by_user(db, user_id).await? {
-            Some(ba) => ba,
-            None => {
-                // Create default org and billing account for new user
-                let org = org_repo.create_default(db, user_id, "Personal").await?;
-                match repo
-                    .get_by_id(db, org.billing_account_id.as_deref().unwrap_or(""))
-                    .await?
-                {
-                    Some(ba) => ba,
-                    None => {
-                        // Return default free tier status if no billing account
-                        return Ok(BillingStatus {
-                            tier: "free".to_string(),
-                            is_billing_owner: true,
-                            subscription_status: None,
-                            subscription_id: None,
-                            current_period_end: None,
-                            cancel_at_period_end: false,
-                            provider_customer_id: None,
-                            billing_account_id: None,
-                            amount_cents: None,
-                            currency: None,
-                            discount_name: None,
-                            interval: None,
-                            subscription_plan: None,
-                        });
-                    }
+        let billing_account = if let Some(ba) = repo.get_owned_by_user(db, user_id).await? {
+            ba
+        } else {
+            // Create default org and billing account for new user
+            let org = org_repo.create_default(db, user_id, "Personal").await?;
+            match repo
+                .get_by_id(db, org.billing_account_id.as_deref().unwrap_or(""))
+                .await?
+            {
+                Some(ba) => ba,
+                None => {
+                    // Return default free tier status if no billing account
+                    return Ok(BillingStatus {
+                        tier: "free".to_string(),
+                        is_billing_owner: true,
+                        subscription_status: None,
+                        subscription_id: None,
+                        current_period_end: None,
+                        cancel_at_period_end: false,
+                        provider_customer_id: None,
+                        billing_account_id: None,
+                        amount_cents: None,
+                        currency: None,
+                        discount_name: None,
+                        interval: None,
+                        subscription_plan: None,
+                    });
                 }
             }
         };
@@ -105,17 +104,23 @@ impl BillingService {
             Some(sub) => Ok(BillingStatus {
                 tier: billing_account.tier,
                 is_billing_owner,
-                subscription_status: sub["status"].as_str().map(|s| s.to_string()),
-                subscription_id: sub["id"].as_str().map(|s| s.to_string()),
+                subscription_status: sub["status"].as_str().map(std::string::ToString::to_string),
+                subscription_id: sub["id"].as_str().map(std::string::ToString::to_string),
                 current_period_end: sub["current_period_end"].as_i64(),
                 cancel_at_period_end: sub["cancel_at_period_end"].as_i64().unwrap_or(0) != 0,
                 provider_customer_id: billing_account.provider_customer_id,
                 billing_account_id: Some(billing_account.id),
                 amount_cents: sub["amount_cents"].as_i64(),
-                currency: sub["currency"].as_str().map(|s| s.to_string()),
-                discount_name: sub["discount_name"].as_str().map(|s| s.to_string()),
-                interval: sub["interval"].as_str().map(|s| s.to_string()),
-                subscription_plan: sub["plan"].as_str().map(|s| s.to_string()),
+                currency: sub["currency"]
+                    .as_str()
+                    .map(std::string::ToString::to_string),
+                discount_name: sub["discount_name"]
+                    .as_str()
+                    .map(std::string::ToString::to_string),
+                interval: sub["interval"]
+                    .as_str()
+                    .map(std::string::ToString::to_string),
+                subscription_plan: sub["plan"].as_str().map(std::string::ToString::to_string),
             }),
             None => Ok(BillingStatus {
                 tier: billing_account.tier,
@@ -164,19 +169,17 @@ impl BillingService {
             }
         };
 
-        let polar_product_id = match settings.get(product_id_key) {
-            Some(id) => id.clone(),
-            None => {
-                console_error!("[checkout] Product ID not found for plan: {}", plan);
-                return Err(worker::Error::RustError("Plan not configured".to_string()));
-            }
+        let polar_product_id = if let Some(id) = settings.get(product_id_key) {
+            id.clone()
+        } else {
+            console_error!("[checkout] Product ID not found for plan: {}", plan);
+            return Err(worker::Error::RustError("Plan not configured".to_string()));
         };
 
         // Check for founder pricing / discount
         let coupon_id = if settings
             .get("founder_pricing_active")
-            .map(|v| v == "true")
-            .unwrap_or(false)
+            .is_some_and(|v| v == "true")
         {
             let discount_key = match plan {
                 "pro_monthly" => "active_discount_pro_monthly",
@@ -194,25 +197,23 @@ impl BillingService {
         };
 
         // Initialize Polar client
-        let polar = self.create_polar_client(env)?;
+        let polar = Self::create_polar_client(env)?;
 
         // Get or create billing account — use the highest-tier owned BA.
-        let billing_account = match billing_repo.get_owned_by_user(db, user_id).await? {
-            Some(ba) => ba,
-            None => {
-                let org = org_repo.create_default(db, user_id, "Personal").await?;
-                match billing_repo
-                    .get_by_id(db, org.billing_account_id.as_deref().unwrap_or(""))
-                    .await?
-                {
-                    Some(ba) => ba,
-                    None => {
-                        console_error!("[checkout] Failed to create billing account");
-                        return Err(worker::Error::RustError(
-                            "Failed to create billing account".to_string(),
-                        ));
-                    }
-                }
+        let billing_account = if let Some(ba) = billing_repo.get_owned_by_user(db, user_id).await? {
+            ba
+        } else {
+            let org = org_repo.create_default(db, user_id, "Personal").await?;
+            if let Some(ba) = billing_repo
+                .get_by_id(db, org.billing_account_id.as_deref().unwrap_or(""))
+                .await?
+            {
+                ba
+            } else {
+                console_error!("[checkout] Failed to create billing account");
+                return Err(worker::Error::RustError(
+                    "Failed to create billing account".to_string(),
+                ));
             }
         };
 
@@ -246,11 +247,9 @@ impl BillingService {
 
         // Build checkout params
         let frontend_url = get_frontend_url(env);
-        let success_url = format!(
-            "{}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
-            frontend_url
-        );
-        let cancel_url = format!("{}/billing/cancelled", frontend_url);
+        let success_url =
+            format!("{frontend_url}/billing/success?session_id={{CHECKOUT_SESSION_ID}}");
+        let cancel_url = format!("{frontend_url}/billing/cancelled");
 
         let params = CreateCheckoutSessionParams {
             billing_account_id: billing_account.id.clone(),
@@ -284,19 +283,16 @@ impl BillingService {
         env: &Env,
         user_id: &str,
     ) -> Result<PortalSession, worker::Error> {
-        let polar = self.create_polar_client(env)?;
+        let polar = Self::create_polar_client(env)?;
 
         // Use the highest-tier owned BA so portal opens for the correct subscription.
-        let billing_account = match BillingRepository::new()
+        let Some(billing_account) = BillingRepository::new()
             .get_owned_by_user(db, user_id)
             .await?
-        {
-            Some(ba) => ba,
-            None => {
-                return Err(worker::Error::RustError(
-                    "No billing account found".to_string(),
-                ));
-            }
+        else {
+            return Err(worker::Error::RustError(
+                "No billing account found".to_string(),
+            ));
         };
 
         let customer_id = match billing_account.provider_customer_id {
@@ -313,7 +309,7 @@ impl BillingService {
         };
 
         let frontend_url = get_frontend_url(env);
-        let return_url = format!("{}/billing", frontend_url);
+        let return_url = format!("{frontend_url}/billing");
 
         match polar
             .create_customer_portal_session(&customer_id, &return_url)
@@ -330,22 +326,20 @@ impl BillingService {
     }
 
     /// Helper to create Polar client from environment
-    fn create_polar_client(&self, env: &Env) -> Result<PolarClient, worker::Error> {
-        let api_key = match env.secret("POLAR_API_KEY") {
-            Ok(key) => key.to_string(),
-            Err(_) => {
-                console_error!("[billing] POLAR_API_KEY not configured");
-                return Err(worker::Error::RustError(
-                    "Billing not configured".to_string(),
-                ));
-            }
+    fn create_polar_client(env: &Env) -> Result<PolarClient, worker::Error> {
+        let api_key = if let Ok(key) = env.secret("POLAR_API_KEY") {
+            key.to_string()
+        } else {
+            console_error!("[billing] POLAR_API_KEY not configured");
+            return Err(worker::Error::RustError(
+                "Billing not configured".to_string(),
+            ));
         };
 
         // Check if using sandbox mode
         let sandbox = env
             .var("POLAR_SANDBOX")
-            .map(|v| v.to_string() == "true")
-            .unwrap_or(false);
+            .is_ok_and(|v| v.to_string() == "true");
 
         Ok(PolarClient::new(api_key, sandbox))
     }
@@ -413,7 +407,7 @@ impl BillingService {
     /// Reset a billing account to free tier (admin only).
     ///
     /// Deletes all subscriptions for the account and resets the tier to free,
-    /// clearing the provider_customer_id.
+    /// clearing the `provider_customer_id`.
     /// Returns Err if the billing account does not exist.
     pub async fn admin_reset_to_free(
         &self,
@@ -432,7 +426,7 @@ impl BillingService {
 
     /// Reset the monthly link counter for a billing account (admin only).
     ///
-    /// Deletes the monthly_counters row for the current month, effectively
+    /// Deletes the `monthly_counters` row for the current month, effectively
     /// resetting usage back to zero.
     pub async fn reset_monthly_counter(
         &self,

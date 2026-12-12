@@ -3,6 +3,10 @@ use crate::utils::normalize_tag;
 use worker::Result;
 
 /// Validate and normalize a list of tags. Returns an error if any tag is invalid.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub fn validate_and_normalize_tags(tags: &[String]) -> Result<Vec<String>> {
     if tags.len() > 20 {
         return Err(worker::Error::RustError(
@@ -15,8 +19,7 @@ pub fn validate_and_normalize_tags(tags: &[String]) -> Result<Vec<String>> {
             Some(t) => normalized.push(t),
             None => {
                 return Err(worker::Error::RustError(format!(
-                    "Invalid tag: '{}'. Tags must be non-empty and at most 50 characters.",
-                    tag
+                    "Invalid tag: '{tag}'. Tags must be non-empty and at most 50 characters."
                 )));
             }
         }

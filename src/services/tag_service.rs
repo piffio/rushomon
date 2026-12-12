@@ -5,7 +5,7 @@ use crate::repositories::TagRepository;
 use crate::repositories::tag_repository::{OrgTag, SimilarTagGroup};
 use crate::utils::normalize_tag;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Result, console_error};
 
 /// Analytics data for tags
 #[derive(Debug, serde::Serialize)]
@@ -41,7 +41,7 @@ pub struct TagService {
 
 impl TagService {
     /// Create a new tag service instance
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             repository: TagRepository::new(),
         }
@@ -96,7 +96,7 @@ impl TagService {
     }
 
     /// Update a tag's name and/or color.
-    /// At least one of new_name or color_index must be provided.
+    /// At least one of `new_name` or `color_index` must be provided.
     pub async fn update_tag(
         &self,
         db: &D1Database,
@@ -177,14 +177,13 @@ impl TagService {
         let mut normalized_sources = Vec::new();
         for tag in &source_tags {
             let normalized = normalize_tag(tag).ok_or_else(|| {
-                worker::Error::RustError(format!("Invalid source tag name: '{}'", tag))
+                worker::Error::RustError(format!("Invalid source tag name: '{tag}'"))
             })?;
 
             // Don't allow a tag to merge into itself
             if normalized == normalized_dest {
                 return Err(worker::Error::RustError(format!(
-                    "Cannot merge tag '{}' into itself",
-                    tag
+                    "Cannot merge tag '{tag}' into itself"
                 )));
             }
 

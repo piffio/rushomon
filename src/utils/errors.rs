@@ -42,19 +42,24 @@ pub enum AppError {
 
 impl AppError {
     /// Convert into an HTTP `Response`. Always succeeds.
+    #[must_use]
     pub fn into_response(self) -> Response {
         let (msg, status) = match self {
-            AppError::Unauthorized(m) => (m, 401u16),
-            AppError::Forbidden(m) => (m, 403),
-            AppError::BadRequest(m) => (m, 400),
-            AppError::NotFound(m) => (m, 404),
-            AppError::Conflict(m) => (m, 409),
-            AppError::Internal(m) => (m, 500),
-            AppError::TierLimitReached(m) => (m, 403),
-            AppError::TooManyRequests(m) => (m, 429),
+            Self::Unauthorized(m) => (m, 401u16),
+            Self::BadRequest(m) => (m, 400),
+            Self::NotFound(m) => (m, 404),
+            Self::Conflict(m) => (m, 409),
+            Self::Internal(m) => (m, 500),
+            Self::Forbidden(m) | Self::TierLimitReached(m) => (m, 403),
+            Self::TooManyRequests(m) => (m, 429),
         };
-        Response::from_json(&serde_json::json!({ "message": msg }))
-            .unwrap_or_else(|_| Response::error("Error", status).unwrap())
+        let body = serde_json::json!({ "message": msg });
+        Response::from_json(&body)
+            .unwrap_or_else(|_| {
+                Response::builder()
+                    .with_status(status)
+                    .fixed(body.to_string().into_bytes())
+            })
             .with_status(status)
     }
 }
@@ -62,31 +67,36 @@ impl AppError {
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let msg = match self {
-            AppError::Unauthorized(m)
-            | AppError::Forbidden(m)
-            | AppError::BadRequest(m)
-            | AppError::NotFound(m)
-            | AppError::Conflict(m)
-            | AppError::Internal(m)
-            | AppError::TierLimitReached(m)
-            | AppError::TooManyRequests(m) => m.as_str(),
+            Self::Unauthorized(m)
+            | Self::Forbidden(m)
+            | Self::BadRequest(m)
+            | Self::NotFound(m)
+            | Self::Conflict(m)
+            | Self::Internal(m)
+            | Self::TierLimitReached(m)
+            | Self::TooManyRequests(m) => m.as_str(),
         };
-        write!(f, "{}", msg)
+        write!(f, "{msg}")
     }
 }
 
 impl From<AuthError> for AppError {
     fn from(e: AuthError) -> Self {
         match e {
-            AuthError::Unauthorized(m) => AppError::Unauthorized(m),
-            AuthError::Forbidden(m) => AppError::Forbidden(m),
-            AuthError::InternalError(m) => AppError::Internal(m),
+            AuthError::Unauthorized(m) => Self::Unauthorized(m),
+            AuthError::Forbidden(m) => Self::Forbidden(m),
+            AuthError::InternalError(m) => Self::Internal(m),
         }
     }
 }
 
 impl From<worker::Error> for AppError {
     fn from(e: worker::Error) -> Self {
-        AppError::Internal(e.to_string())
+        Self::Internal(e.to_string())
+    }
+}
+impl From<serde_json::Error> for AppError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Internal(format!("JSON serialization failed: {e}"))
     }
 }

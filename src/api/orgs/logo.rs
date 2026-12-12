@@ -1,3 +1,5 @@
+const MAX_LOGO_BYTES: usize = 500 * 1024;
+
 /// Org logo handlers
 ///
 /// POST   /api/orgs/{id}/logo - Upload org logo
@@ -7,7 +9,7 @@ use crate::auth;
 use crate::services::OrgService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Error, Request, Response, Result, RouteContext};
 
 #[utoipa::path(
     post,
@@ -29,7 +31,7 @@ use worker::*;
 pub async fn handle_upload_org_logo(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_upload_org_logo(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_upload_org_logo(
@@ -40,7 +42,7 @@ async fn inner_upload_org_logo(
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let service = OrgService::new();
 
@@ -76,23 +78,22 @@ async fn inner_upload_org_logo(
         .bytes()
         .await
         .map_err(|_| AppError::BadRequest("Failed to read file bytes".to_string()))?;
-    const MAX_BYTES: usize = 500 * 1024;
-    if bytes.len() > MAX_BYTES {
+    if bytes.len() > MAX_LOGO_BYTES {
         return Err(AppError::BadRequest(
             "Logo file must be 500 KB or smaller".to_string(),
         ));
     }
 
     let bucket = ctx.env.bucket("ASSETS_BUCKET")?;
-    let r2_key = format!("logos/{}", org_id);
+    let r2_key = format!("logos/{org_id}");
     bucket
         .put(&r2_key, bytes)
         .custom_metadata([("content-type".to_string(), content_type.clone())])
         .execute()
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to store logo: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to store logo: {e}")))?;
 
-    let logo_url = format!("/api/orgs/{}/logo", org_id);
+    let logo_url = format!("/api/orgs/{org_id}/logo");
     service.set_logo_url(&db, &org_id, Some(&logo_url)).await?;
 
     let origin = req.headers().get("Origin").ok().flatten();
@@ -118,15 +119,15 @@ pub async fn handle_get_org_logo(_req: Request, ctx: RouteContext<()>) -> Result
     let org_id = ctx
         .param("id")
         .ok_or_else(|| Error::RustError("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let bucket = ctx.env.bucket("ASSETS_BUCKET")?;
-    let r2_key = format!("logos/{}", org_id);
+    let r2_key = format!("logos/{org_id}");
 
     let object = bucket
         .get(&r2_key)
         .execute()
         .await
-        .map_err(|e| Error::RustError(format!("Failed to read logo: {}", e)))?;
+        .map_err(|e| Error::RustError(format!("Failed to read logo: {e}")))?;
 
     match object {
         Some(obj) => {
@@ -140,7 +141,7 @@ pub async fn handle_get_org_logo(_req: Request, ctx: RouteContext<()>) -> Result
                 .ok_or_else(|| Error::RustError("Empty object body".to_string()))?
                 .bytes()
                 .await
-                .map_err(|e| Error::RustError(format!("Failed to read body: {}", e)))?;
+                .map_err(|e| Error::RustError(format!("Failed to read body: {e}")))?;
 
             let mut response = Response::from_bytes(body)?;
             let headers = response.headers_mut();
@@ -173,7 +174,7 @@ pub async fn handle_get_org_logo(_req: Request, ctx: RouteContext<()>) -> Result
 pub async fn handle_delete_org_logo(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_delete_org_logo(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_delete_org_logo(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError> {
@@ -181,7 +182,7 @@ async fn inner_delete_org_logo(req: Request, ctx: RouteContext<()>) -> Result<Re
     let org_id = ctx
         .param("id")
         .ok_or_else(|| AppError::BadRequest("Missing org id".to_string()))?
-        .to_string();
+        .clone();
     let db = ctx.env.get_binding::<D1Database>("rushomon")?;
     let service = OrgService::new();
 
@@ -190,11 +191,11 @@ async fn inner_delete_org_logo(req: Request, ctx: RouteContext<()>) -> Result<Re
         .await?;
 
     let bucket = ctx.env.bucket("ASSETS_BUCKET")?;
-    let r2_key = format!("logos/{}", org_id);
+    let r2_key = format!("logos/{org_id}");
     bucket
         .delete(&r2_key)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to delete logo: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("Failed to delete logo: {e}")))?;
 
     service.set_logo_url(&db, &org_id, None).await?;
 

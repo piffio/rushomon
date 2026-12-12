@@ -9,9 +9,8 @@ pub async fn fetch_title(mut req: Request, ctx: RouteContext<()>) -> Result<Resp
 
     // Parse the request body
     let body = req.json::<serde_json::Value>().await?;
-    let url = match body.get("url").and_then(|v| v.as_str()) {
-        Some(url) => url,
-        None => return Response::error("URL is required", 400),
+    let Some(url) = body.get("url").and_then(|v| v.as_str()) else {
+        return Response::error("URL is required", 400);
     };
 
     // Basic URL validation
@@ -92,7 +91,7 @@ fn extract_title(html: &str) -> Option<String> {
         let tag_end = start + html[start..].find('>')? + 1;
 
         // Find the closing title tag
-        if let Some(end) = html_lower[tag_end..].find("</title>") {
+        html_lower[tag_end..].find("</title>").and_then(|end| {
             let title_content = &html[tag_end..tag_end + end];
 
             let cleaned = title_content
@@ -110,9 +109,7 @@ fn extract_title(html: &str) -> Option<String> {
             } else {
                 Some(cleaned)
             }
-        } else {
-            None
-        }
+        })
     } else {
         None
     }

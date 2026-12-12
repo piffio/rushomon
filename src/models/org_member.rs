@@ -9,7 +9,7 @@ pub struct OrgMember {
     pub user_id: String,
     #[schema(example = "admin")]
     pub role: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub joined_at: i64,
 }
 
@@ -25,7 +25,7 @@ pub struct OrgMemberWithUser {
     pub avatar_url: Option<String>,
     #[schema(example = "admin")]
     pub role: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub joined_at: i64,
 }
 
@@ -41,9 +41,9 @@ pub struct OrgInvitation {
     pub email: String,
     #[schema(example = "member")]
     pub role: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub created_at: i64,
-    #[schema(example = 1612137600)]
+    #[schema(example = 1_612_137_600)]
     pub expires_at: i64,
     pub accepted_at: Option<i64>,
 }
@@ -57,6 +57,6 @@ pub struct OrgWithRole {
     pub name: String,
     #[schema(example = "owner")]
     pub role: String,
-    #[schema(example = 1609459200)]
+    #[schema(example = 1_609_459_200)]
     pub joined_at: i64,
 }

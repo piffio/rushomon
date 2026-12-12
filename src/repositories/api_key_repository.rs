@@ -8,7 +8,7 @@ use utoipa::ToSchema;
 use worker::Result;
 use worker::d1::D1Database;
 
-/// A user-visible API key record (no key_hash, no raw token).
+/// A user-visible API key record (no `key_hash`, no raw token).
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ApiKeyRecord {
     pub id: String,
@@ -18,7 +18,7 @@ pub struct ApiKeyRecord {
     pub last_used_at: Option<i64>,
     pub expires_at: Option<i64>,
     /// The org IDs this key is authorized to act on behalf of.
-    /// Empty means the key is legacy and falls back to the org_id on the api_keys row.
+    /// Empty means the key is legacy and falls back to the `org_id` on the `api_keys` row.
     #[serde(default)]
     pub org_ids: Vec<String>,
 }
@@ -64,7 +64,7 @@ pub struct AdminApiKeyRecord {
 pub struct ApiKeyRepository;
 
 impl ApiKeyRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -77,6 +77,11 @@ impl ApiKeyRepository {
         search: Option<&str>,
         status_filter: Option<&str>,
     ) -> Result<(Vec<AdminApiKeyRecord>, i64)> {
+        #[derive(serde::Deserialize)]
+        struct CountRow {
+            cnt: i64,
+        }
+
         let offset = (page - 1) * limit;
 
         let status_clause = match status_filter {
@@ -86,16 +91,10 @@ impl ApiKeyRepository {
             _ => "",
         };
 
-        #[derive(serde::Deserialize)]
-        struct CountRow {
-            cnt: i64,
-        }
-
         if let Some(s) = search {
-            let pattern = format!("%{}%", s);
+            let pattern = format!("%{s}%");
             let where_clause = format!(
-                "WHERE (u.email LIKE ?1 OR ak.name LIKE ?1 OR o.name LIKE ?1) {}",
-                status_clause
+                "WHERE (u.email LIKE ?1 OR ak.name LIKE ?1 OR o.name LIKE ?1) {status_clause}"
             );
 
             let count_sql = format!(
@@ -104,8 +103,7 @@ impl ApiKeyRepository {
                  JOIN users u ON ak.user_id = u.id
                  JOIN organizations o ON ak.org_id = o.id
                  LEFT JOIN billing_accounts ba ON o.billing_account_id = ba.id
-                 {}",
-                where_clause
+                 {where_clause}"
             );
 
             let list_sql = format!(
@@ -118,10 +116,9 @@ impl ApiKeyRepository {
                  JOIN users u ON ak.user_id = u.id
                  JOIN organizations o ON ak.org_id = o.id
                  LEFT JOIN billing_accounts ba ON o.billing_account_id = ba.id
-                 {}
+                 {where_clause}
                  ORDER BY ak.created_at DESC
-                 LIMIT ?2 OFFSET ?3",
-                where_clause
+                 LIMIT ?2 OFFSET ?3"
             );
 
             let total = db
@@ -129,8 +126,7 @@ impl ApiKeyRepository {
                 .bind(&[pattern.clone().into()])?
                 .first::<CountRow>(None)
                 .await?
-                .map(|r| r.cnt)
-                .unwrap_or(0);
+                .map_or(0, |r| r.cnt);
 
             let keys = db
                 .prepare(&list_sql)
@@ -146,7 +142,7 @@ impl ApiKeyRepository {
             Ok((keys, total))
         } else {
             let where_clause = if status_clause.is_empty() {
-                "".to_string()
+                String::new()
             } else {
                 format!("WHERE {}", status_clause.trim_start_matches("AND "))
             };
@@ -157,8 +153,7 @@ impl ApiKeyRepository {
                  JOIN users u ON ak.user_id = u.id
                  JOIN organizations o ON ak.org_id = o.id
                  LEFT JOIN billing_accounts ba ON o.billing_account_id = ba.id
-                 {}",
-                where_clause
+                 {where_clause}"
             );
 
             let list_sql = format!(
@@ -171,18 +166,16 @@ impl ApiKeyRepository {
                  JOIN users u ON ak.user_id = u.id
                  JOIN organizations o ON ak.org_id = o.id
                  LEFT JOIN billing_accounts ba ON o.billing_account_id = ba.id
-                 {}
+                 {where_clause}
                  ORDER BY ak.created_at DESC
-                 LIMIT ?1 OFFSET ?2",
-                where_clause
+                 LIMIT ?1 OFFSET ?2"
             );
 
             let total = db
                 .prepare(&count_sql)
                 .first::<CountRow>(None)
                 .await?
-                .map(|r| r.cnt)
-                .unwrap_or(0);
+                .map_or(0, |r| r.cnt);
 
             let keys = db
                 .prepare(&list_sql)
@@ -292,8 +285,7 @@ impl ApiKeyRepository {
             hint.into(),
             (created_at as f64).into(),
             expires_at
-                .map(|t| (t as f64).into())
-                .unwrap_or(worker::wasm_bindgen::JsValue::NULL),
+                .map_or(worker::wasm_bindgen::JsValue::NULL, |t| (t as f64).into()),
         ])?
         .run()
         .await?;
@@ -303,7 +295,7 @@ impl ApiKeyRepository {
     /// List active API keys for a specific user (no raw token returned).
     ///
     /// Fetches keys then batch-fetches their org scopes in a second query,
-    /// merging the results in Rust to avoid GROUP_CONCAT portability issues.
+    /// merging the results in Rust to avoid `GROUP_CONCAT` portability issues.
     pub async fn list_for_user(&self, db: &D1Database, user_id: &str) -> Result<Vec<ApiKeyRecord>> {
         // Temporary struct that deserialises the raw DB row (no org_ids yet).
         #[derive(serde::Deserialize)]
@@ -341,8 +333,7 @@ impl ApiKeyRepository {
             .collect::<Vec<_>>()
             .join(", ");
         let org_sql = format!(
-            "SELECT api_key_id, org_id FROM api_key_orgs WHERE api_key_id IN ({})",
-            placeholders
+            "SELECT api_key_id, org_id FROM api_key_orgs WHERE api_key_id IN ({placeholders})"
         );
         let bind_vals: Vec<worker::wasm_bindgen::JsValue> =
             key_ids.iter().map(|id| id.as_str().into()).collect();
@@ -470,11 +461,10 @@ impl ApiKeyRepository {
         let empty_scope_sql = format!(
             "SELECT ak.id
              FROM api_keys ak
-             WHERE ak.id IN ({})
+             WHERE ak.id IN ({placeholders})
                AND NOT EXISTS (
                    SELECT 1 FROM api_key_orgs ako WHERE ako.api_key_id = ak.id
-               )",
-            placeholders
+               )"
         );
         let bind_vals: Vec<worker::wasm_bindgen::JsValue> =
             key_id_list.iter().map(|id| id.as_str().into()).collect();
@@ -563,7 +553,7 @@ impl ApiKeyRepository {
             .await
     }
 
-    /// Update the last_used_at timestamp for an API key.
+    /// Update the `last_used_at` timestamp for an API key.
     pub async fn update_last_used(
         &self,
         db: &D1Database,

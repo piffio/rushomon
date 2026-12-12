@@ -5,7 +5,7 @@ use crate::auth;
 use crate::services::BillingService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     post,
@@ -26,7 +26,7 @@ pub async fn handle_admin_reset_monthly_counter(
 ) -> Result<Response> {
     Ok(inner_handle_admin_reset_monthly_counter(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_handle_admin_reset_monthly_counter(

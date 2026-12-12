@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use worker::{Env, Fetch, Method, Request, RequestInit, Result};
 
 // ── Monthly stats email data structures ─────────────────────────────────────
@@ -22,11 +23,15 @@ pub struct OrgMonthlySummary {
     /// Total clicks in the month before the previous one (for % comparison).
     /// Zero means no comparison data available.
     pub prev_month_clicks: i64,
-    /// Top links by click count (up to 5). Empty when total_clicks == 0.
+    /// Top links by click count (up to 5). Empty when `total_clicks` == 0.
     pub top_links: Vec<TopLinkSummary>,
 }
 
 /// Send an organization invitation email via Mailgun
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn send_org_invitation(
     env: &Env,
     to_email: &str,
@@ -34,22 +39,14 @@ pub async fn send_org_invitation(
     org_name: &str,
     invite_url: &str,
 ) -> Result<()> {
-    let api_key = env
-        .var("MAILGUN_API_KEY")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let api_key = env.var("MAILGUN_API_KEY").map_or_default(|v| v.to_string());
     let base_url: String = env
         .var("MAILGUN_BASE_URL")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
-    let domain = env
-        .var("MAILGUN_DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+        .map_or_default(|v| v.to_string());
+    let domain = env.var("MAILGUN_DOMAIN").map_or_default(|v| v.to_string());
     let from: String = env
         .var("MAILGUN_FROM")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| format!("invites@{}", domain));
+        .map_or_else(|_| format!("invites@{domain}"), |v| v.to_string());
 
     if api_key.is_empty() || domain.is_empty() {
         return Err(worker::Error::RustError(
@@ -57,10 +54,7 @@ pub async fn send_org_invitation(
         ));
     }
 
-    let subject = format!(
-        "{} invited you to join {} on Rushomon",
-        inviter_name, org_name
-    );
+    let subject = format!("{inviter_name} invited you to join {org_name} on Rushomon");
 
     let html_body = format!(
         r#"<!DOCTYPE html>
@@ -87,14 +81,10 @@ pub async fn send_org_invitation(
   </p>
 </body>
 </html>"#,
-        org_name = org_name,
-        inviter_name = inviter_name,
-        invite_url = invite_url,
     );
 
     let text_body = format!(
-        "{} has invited you to join {} on Rushomon.\n\nAccept the invitation here: {}\n\nThis invite expires in 7 days.\n\nIf you did not expect this invitation, you can safely ignore this email.",
-        inviter_name, org_name, invite_url
+        "{inviter_name} has invited you to join {org_name} on Rushomon.\n\nAccept the invitation here: {invite_url}\n\nThis invite expires in 7 days.\n\nIf you did not expect this invitation, you can safely ignore this email."
     );
 
     send_via_mailgun(
@@ -111,6 +101,10 @@ pub async fn send_org_invitation(
 /// - If an org has clicks, full stats and top-links table are shown.
 ///
 /// `month_label` should be a human-readable string like "May 2026".
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_monthly_stats_email(
     env: &Env,
@@ -120,22 +114,14 @@ pub async fn send_monthly_stats_email(
     orgs_data: &[OrgMonthlySummary],
     frontend_url: &str,
 ) -> Result<()> {
-    let api_key = env
-        .var("MAILGUN_API_KEY")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let api_key = env.var("MAILGUN_API_KEY").map_or_default(|v| v.to_string());
     let base_url = env
         .var("MAILGUN_BASE_URL")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
-    let domain = env
-        .var("MAILGUN_DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+        .map_or_default(|v| v.to_string());
+    let domain = env.var("MAILGUN_DOMAIN").map_or_default(|v| v.to_string());
     let from = env
         .var("MAILGUN_FROM")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| format!("noreply@{domain}"));
+        .map_or_else(|_| format!("noreply@{domain}"), |v| v.to_string());
 
     if api_key.is_empty() || domain.is_empty() {
         return Err(worker::Error::RustError(
@@ -153,7 +139,8 @@ pub async fn send_monthly_stats_email(
     for org in orgs_data {
         if org.total_links == 0 {
             // Org has no links at all — nudge user to create one
-            org_sections_html.push_str(&format!(
+            let _ = write!(
+                org_sections_html,
                 r#"
   <div style="border:1px solid #e5e7eb; border-radius:12px; padding:24px; margin-bottom:20px;">
     <h3 style="margin:0 0 8px 0; color:#111827; font-size:15px; font-weight:600;">{org_name}</h3>
@@ -169,11 +156,12 @@ pub async fn send_monthly_stats_email(
   </div>"#,
                 org_name = escape_html(&org.org_name),
                 frontend_url = frontend_url,
-            ));
-            org_sections_text.push_str(&format!(
+            );
+            let _ = write!(
+                org_sections_text,
                 "\n--- {} ---\nYou haven't created any short links yet. Get started: {}/dashboard\n",
                 org.org_name, frontend_url,
-            ));
+            );
         } else if org.total_clicks == 0 {
             // Has links but zero clicks
             let links_word = if org.total_links == 1 {
@@ -181,7 +169,8 @@ pub async fn send_monthly_stats_email(
             } else {
                 "links"
             };
-            org_sections_html.push_str(&format!(
+            let _ = write!(
+                org_sections_html,
                 r#"
   <div style="border:1px solid #e5e7eb; border-radius:12px; padding:24px; margin-bottom:20px;">
     <h3 style="margin:0 0 2px 0; color:#111827; font-size:15px; font-weight:600;">{org_name}</h3>
@@ -203,11 +192,12 @@ pub async fn send_monthly_stats_email(
                 links_word = links_word,
                 month_label = month_label,
                 frontend_url = frontend_url,
-            ));
-            org_sections_text.push_str(&format!(
+            );
+            let _ = write!(
+                org_sections_text,
                 "\n--- {} ---\n0 clicks in {} ({} active {}).\nShare your links to start seeing traffic!\nView analytics: {}/dashboard/analytics\n",
                 org.org_name, month_label, org.total_links, links_word, frontend_url,
-            ));
+            );
         } else {
             // Normal stats with clicks
             let trend_html = build_trend_html(org.total_clicks, org.prev_month_clicks);
@@ -220,7 +210,8 @@ pub async fn send_monthly_stats_email(
                 "links"
             };
 
-            org_sections_html.push_str(&format!(
+            let _ = write!(
+                org_sections_html,
                 r#"
   <div style="border:1px solid #e5e7eb; border-radius:12px; padding:24px; margin-bottom:20px;">
     <h3 style="margin:0 0 2px 0; color:#111827; font-size:15px; font-weight:600;">{org_name}</h3>
@@ -250,8 +241,9 @@ pub async fn send_monthly_stats_email(
                 trend_html = trend_html,
                 top_links_html = top_links_html,
                 frontend_url = frontend_url,
-            ));
-            org_sections_text.push_str(&format!(
+            );
+            let _ = write!(
+                org_sections_text,
                 "\n--- {} ---\n{} clicks in {} ({} active {}).{}\n{}\nView analytics: {}/dashboard/analytics\n",
                 org.org_name,
                 org.total_clicks,
@@ -261,7 +253,7 @@ pub async fn send_monthly_stats_email(
                 trend_text,
                 top_links_text,
                 frontend_url,
-            ));
+            );
         }
     }
 
@@ -327,11 +319,7 @@ pub async fn send_monthly_stats_email(
     );
 
     let text_body = format!(
-        "Your {month_label} Rushomon recap, {greeting}!\n\nHere's how your short links performed last month.\n{org_sections}\n\n---\nTo stop receiving these emails, visit {settings_url}",
-        month_label = month_label,
-        greeting = greeting,
-        org_sections = org_sections_text,
-        settings_url = settings_url,
+        "Your {month_label} Rushomon recap, {greeting}!\n\nHere's how your short links performed last month.\n{org_sections_text}\n\n---\nTo stop receiving these emails, visit {settings_url}",
     );
 
     send_via_mailgun(
@@ -396,7 +384,8 @@ fn build_top_links_html(links: &[TopLinkSummary]) -> String {
             .as_deref()
             .filter(|t| !t.is_empty())
             .unwrap_or(&link.short_code);
-        rows.push_str(&format!(
+        let _ = write!(
+            rows,
             r#"<tr>
           <td style="padding:8px 0; color:#374151; font-size:13px; border-bottom:1px solid #f3f4f6;">{label}</td>
           <td style="padding:8px 0; color:#6b7280; font-size:13px; border-bottom:1px solid #f3f4f6; text-align:right; white-space:nowrap;">/{short_code}</td>
@@ -405,7 +394,7 @@ fn build_top_links_html(links: &[TopLinkSummary]) -> String {
             label = escape_html(label),
             short_code = escape_html(&link.short_code),
             clicks = link.clicks,
-        ));
+        );
     }
     format!(
         r#"<table style="width:100%; border-collapse:collapse; margin-bottom:8px;">
@@ -433,15 +422,20 @@ fn build_top_links_text(links: &[TopLinkSummary]) -> String {
             .as_deref()
             .filter(|t| !t.is_empty())
             .unwrap_or(&link.short_code);
-        out.push_str(&format!(
-            "  {} (/{}) — {} clicks\n",
+        let _ = writeln!(
+            out,
+            "  {} (/{}) — {} clicks",
             label, link.short_code, link.clicks
-        ));
+        );
     }
     out
 }
 
 /// Send an ownership transfer request email to the prospective new owner.
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn send_ownership_transfer_request(
     env: &Env,
     to_email: &str,
@@ -449,22 +443,14 @@ pub async fn send_ownership_transfer_request(
     billing_tier: &str,
     accept_url: &str,
 ) -> Result<()> {
-    let api_key = env
-        .var("MAILGUN_API_KEY")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let api_key = env.var("MAILGUN_API_KEY").map_or_default(|v| v.to_string());
     let base_url = env
         .var("MAILGUN_BASE_URL")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
-    let domain = env
-        .var("MAILGUN_DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+        .map_or_default(|v| v.to_string());
+    let domain = env.var("MAILGUN_DOMAIN").map_or_default(|v| v.to_string());
     let from = env
         .var("MAILGUN_FROM")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| format!("noreply@{domain}"));
+        .map_or_else(|_| format!("noreply@{domain}"), |v| v.to_string());
 
     if api_key.is_empty() || domain.is_empty() {
         return Err(worker::Error::RustError(
@@ -479,10 +465,8 @@ pub async fn send_ownership_transfer_request(
         _ => "Free",
     };
 
-    let subject = format!(
-        "{} wants to transfer their Rushomon billing account to you",
-        initiator_name
-    );
+    let subject =
+        format!("{initiator_name} wants to transfer their Rushomon billing account to you");
 
     let html_body = format!(
         r#"<!DOCTYPE html>
@@ -512,18 +496,14 @@ pub async fn send_ownership_transfer_request(
   </p>
 </body>
 </html>"#,
-        initiator_name = initiator_name,
-        tier_display = tier_display,
-        accept_url = accept_url,
     );
 
     let text_body = format!(
-        "{} has offered to transfer ownership of their {} Rushomon billing account to you.\n\n\
-         If you accept, you will become the new billing account owner. {} will remain as an Admin.\n\n\
-         Accept the transfer here: {}\n\n\
+        "{initiator_name} has offered to transfer ownership of their {tier_display} Rushomon billing account to you.\n\n\
+         If you accept, you will become the new billing account owner. {initiator_name} will remain as an Admin.\n\n\
+         Accept the transfer here: {accept_url}\n\n\
          This offer expires in 7 days.\n\n\
-         If you did not expect this offer, you can safely ignore this email.",
-        initiator_name, tier_display, initiator_name, accept_url
+         If you did not expect this offer, you can safely ignore this email."
     );
 
     send_via_mailgun(
@@ -537,6 +517,10 @@ pub async fn send_ownership_transfer_request(
 /// `is_new_owner` controls the message framing:
 /// - `true`  → sent to the new owner: "you now own this billing account"
 /// - `false` → sent to the former owner: "ownership has been transferred, you are now Admin"
+///
+/// # Errors
+///
+/// Returns an error if the operation cannot be completed.
 pub async fn send_ownership_transfer_confirmation(
     env: &Env,
     to_email: &str,
@@ -545,22 +529,14 @@ pub async fn send_ownership_transfer_confirmation(
     is_new_owner: bool,
     dashboard_url: &str,
 ) -> Result<()> {
-    let api_key = env
-        .var("MAILGUN_API_KEY")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+    let api_key = env.var("MAILGUN_API_KEY").map_or_default(|v| v.to_string());
     let base_url = env
         .var("MAILGUN_BASE_URL")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
-    let domain = env
-        .var("MAILGUN_DOMAIN")
-        .map(|v| v.to_string())
-        .unwrap_or_default();
+        .map_or_default(|v| v.to_string());
+    let domain = env.var("MAILGUN_DOMAIN").map_or_default(|v| v.to_string());
     let from = env
         .var("MAILGUN_FROM")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| format!("noreply@{domain}"));
+        .map_or_else(|_| format!("noreply@{domain}"), |v| v.to_string());
 
     if api_key.is_empty() || domain.is_empty() {
         return Err(worker::Error::RustError(
@@ -601,15 +577,11 @@ pub async fn send_ownership_transfer_confirmation(
   <p style="color: #9ca3af; font-size: 12px;">If you have questions, contact support.</p>
 </body>
 </html>"#,
-            greeting = greeting,
-            tier_display = tier_display,
-            dashboard_url = dashboard_url,
         );
         let text = format!(
-            "Hi {},\n\nThe ownership of a {} Rushomon billing account has been transferred to you.\n\n\
+            "Hi {greeting},\n\nThe ownership of a {tier_display} Rushomon billing account has been transferred to you.\n\n\
              You are now responsible for the subscription and billing.\n\n\
-             Visit your dashboard: {}",
-            greeting, tier_display, dashboard_url
+             Visit your dashboard: {dashboard_url}"
         );
         (subject, html, text)
     } else {
@@ -636,15 +608,11 @@ pub async fn send_ownership_transfer_confirmation(
   <p style="color: #9ca3af; font-size: 12px;">If you have questions, contact support.</p>
 </body>
 </html>"#,
-            greeting = greeting,
-            tier_display = tier_display,
-            dashboard_url = dashboard_url,
         );
         let text = format!(
-            "Hi {},\n\nThe ownership of your {} Rushomon billing account has been transferred.\n\n\
+            "Hi {greeting},\n\nThe ownership of your {tier_display} Rushomon billing account has been transferred.\n\n\
              You remain as an Admin in the associated organization(s).\n\n\
-             Visit your dashboard: {}",
-            greeting, tier_display, dashboard_url
+             Visit your dashboard: {dashboard_url}"
         );
         (subject, html, text)
     };
@@ -677,8 +645,8 @@ async fn send_via_mailgun(
         urlencoding::encode(text),
     );
 
-    let mailgun_url = format!("{}/v3/{}/messages", base_url, domain);
-    let credentials = format!("api:{}", api_key);
+    let mailgun_url = format!("{base_url}/v3/{domain}/messages");
+    let credentials = format!("api:{api_key}");
     let auth_header = format!("Basic {}", base64_encode(credentials.as_bytes()));
 
     let mut init = RequestInit::new();
@@ -708,14 +676,14 @@ fn base64_encode(input: &[u8]) -> String {
     let mut result = String::new();
     let mut i = 0;
     while i < input.len() {
-        let b0 = input[i] as u32;
+        let b0 = u32::from(input[i]);
         let b1 = if i + 1 < input.len() {
-            input[i + 1] as u32
+            u32::from(input[i + 1])
         } else {
             0
         };
         let b2 = if i + 2 < input.len() {
-            input[i + 2] as u32
+            u32::from(input[i + 2])
         } else {
             0
         };

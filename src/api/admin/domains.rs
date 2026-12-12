@@ -9,7 +9,7 @@ use crate::scheduled::poll_domain_status::poll_pending_domains;
 use crate::utils::AppError;
 use utoipa::ToSchema;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext, console_log};
 
 #[utoipa::path(
     get,
@@ -26,7 +26,7 @@ use worker::*;
 pub async fn handle_admin_list_domains(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_handle_admin_list_domains(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner_handle_admin_list_domains(
@@ -64,7 +64,7 @@ async fn inner_handle_admin_list_domains(
 pub async fn handle_admin_poll_domains(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(inner_handle_admin_poll_domains(req, ctx)
         .await
-        .unwrap_or_else(|e| e.into_response()))
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 #[derive(serde::Serialize, ToSchema)]
@@ -88,19 +88,16 @@ async fn inner_handle_admin_poll_domains(
         .map_err(|_| AppError::Internal("Database not available".to_string()))?;
     let kv = ctx
         .kv("URL_MAPPINGS")
-        .map_err(|e| AppError::Internal(format!("KV store not available: {}", e)))?;
+        .map_err(|e| AppError::Internal(format!("KV store not available: {e}")))?;
 
     let (processed, changes) = poll_pending_domains(&db, &kv, &ctx.env).await;
 
     let message = if processed == 0 {
         "No pending domains found".to_string()
     } else if changes == 0 {
-        format!("Polled {} domain(s), no status changes", processed)
+        format!("Polled {processed} domain(s), no status changes")
     } else {
-        format!(
-            "Polled {} domain(s), {} status change(s)",
-            processed, changes
-        )
+        format!("Polled {processed} domain(s), {changes} status change(s)")
     };
 
     Ok(Response::from_json(&PollDomainsResponse {

@@ -1,7 +1,7 @@
 /// Report service - Business logic for report operations
 ///
 /// Handles resolving reports when link status changes or admin takes action.
-/// Orchestrates ReportRepository and LinkRepository.
+/// Orchestrates `ReportRepository` and `LinkRepository`.
 use crate::models::link::LinkStatus;
 use crate::repositories::report_repository::{LinkReport, LinkReportWithLink};
 use crate::repositories::{LinkRepository, ReportRepository};
@@ -12,7 +12,7 @@ use worker::d1::D1Database;
 pub struct ReportService;
 
 impl ReportService {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
@@ -61,7 +61,7 @@ impl ReportService {
 
     /// Update the status of a report (reviewed or dismissed).
     ///
-    /// Returns Err(AppError::BadRequest) if the status value is not allowed.
+    /// Returns `Err(AppError::BadRequest)` if the status value is not allowed.
     pub async fn update_report_status(
         &self,
         db: &D1Database,
@@ -92,9 +92,9 @@ impl ReportService {
     /// Validates the link exists and is reportable, checks for duplicate submissions,
     /// persists the report, and logs the event with hashed PII.
     ///
-    /// Returns Err(AppError::NotFound) if the link doesn't exist.
-    /// Returns Err(AppError::BadRequest) if the link is already disabled/blocked.
-    /// Returns Err(AppError::TooManyRequests) on duplicate report within 24 h.
+    /// Returns `Err(AppError::NotFound)` if the link doesn't exist.
+    /// Returns `Err(AppError::BadRequest)` if the link is already disabled/blocked.
+    /// Returns `Err(AppError::TooManyRequests)` on duplicate report within 24 h.
     pub async fn submit_link_report(
         &self,
         db: &D1Database,
@@ -111,9 +111,9 @@ impl ReportService {
                 Ok(None) => {
                     return Err(AppError::NotFound("Link not found or removed".to_string()));
                 }
-                Err(e) => return Err(AppError::Internal(format!("Database error: {}", e))),
+                Err(e) => return Err(AppError::Internal(format!("Database error: {e}"))),
             },
-            Err(e) => return Err(AppError::Internal(format!("Database error: {}", e))),
+            Err(e) => return Err(AppError::Internal(format!("Database error: {e}"))),
         };
 
         if matches!(link.status, LinkStatus::Blocked | LinkStatus::Disabled) {

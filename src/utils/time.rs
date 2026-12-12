@@ -1,6 +1,7 @@
 /// Get current Unix timestamp in seconds.
 /// Uses JavaScript Date API in Wasm/Workers environment.
-/// Falls back to SystemTime for native tests.
+/// Falls back to `SystemTime` for native tests.
+#[must_use]
 pub fn now_timestamp() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -13,8 +14,7 @@ pub fn now_timestamp() -> i64 {
     {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64
+            .map_or(0, |duration| duration.as_secs() as i64)
     }
 }
 

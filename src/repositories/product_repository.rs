@@ -1,21 +1,22 @@
+//! Product Repository
+//!
+//! Data access layer for the `cached_products` table — Polar product data
+//! that has been synced locally for fast lookup during webhook processing
+//! and pricing display.
+
 use worker::Result;
-/// Product Repository
-///
-/// Data access layer for the `cached_products` table — Polar product data
-/// that has been synced locally for fast lookup during webhook processing
-/// and pricing display.
 use worker::d1::D1Database;
 
 pub struct ProductRepository;
 
 impl ProductRepository {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// Look up a cached product row by its Polar price ID.
     /// Used by webhook handlers to resolve plan name and interval.
-    /// Note: webhook handler still uses db::get_cached_product_by_price_id until Step 14 (Billing).
+    /// Note: webhook handler still uses `db::get_cached_product_by_price_id` until Step 14 (Billing).
     #[allow(dead_code)]
     pub async fn get_by_price_id(
         &self,
@@ -78,7 +79,7 @@ impl ProductRepository {
             for price in prices {
                 let price_amount = price
                     .get("price_amount")
-                    .and_then(|p| p.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0) as i32;
                 let price_currency = price
                     .get("price_currency")
@@ -93,7 +94,7 @@ impl ProductRepository {
                 let recurring_interval = price.get("recurring_interval").and_then(|i| i.as_str());
                 let recurring_interval_count = price
                     .get("recurring_interval_count")
-                    .and_then(|c| c.as_i64());
+                    .and_then(serde_json::Value::as_i64);
 
                 let insert_stmt = db.prepare(
                     "INSERT INTO cached_products (
@@ -109,7 +110,7 @@ impl ProductRepository {
                         price_id.clone().into(),
                         product_name.into(),
                         product_description.into(),
-                        (price_amount as f64).into(),
+                        f64::from(price_amount).into(),
                         price_currency.into(),
                         recurring_interval.unwrap_or("").into(),
                         (recurring_interval_count.unwrap_or(1) as f64).into(),

@@ -4,13 +4,13 @@
 /// Implements a sliding window rate limit algorithm.
 ///
 /// **IMPORTANT**: KV-based rate limiting is now disabled by default in favor of
-/// Cloudflare's built-in rate limiting rules. Set ENABLE_KV_RATE_LIMITING=true
+/// Cloudflare's built-in rate limiting rules. Set `ENABLE_KV_RATE_LIMITING=true`
 /// to re-enable KV-based rate limiting for specific use cases.
 ///
 /// # Current Implementation Status
 ///
 /// Rate limiting is currently applied to:
-/// - ✅ Public redirects (GET /{short_code}): 300/min per IP
+/// - ✅ Public redirects (`GET /{short_code}`: 300/min per IP
 /// - ✅ Link creation (POST /api/links): 100/hour per user
 /// - ✅ OAuth endpoints (GET /api/auth/github, GET /api/auth/callback): 20/15min per IP
 /// - ✅ Token refresh (POST /api/auth/refresh): 30/hour per session
@@ -30,8 +30,7 @@ use worker::kv::KvStore;
 /// Reads `ENABLE_KV_RATE_LIMITING` env var; returns `false` if absent or not `"true"`.
 pub fn is_kv_rate_limiting_enabled(env: &Env) -> bool {
     env.var("ENABLE_KV_RATE_LIMITING")
-        .map(|v| v.to_string() == "true")
-        .unwrap_or(false)
+        .is_ok_and(|v| v.to_string() == "true")
 }
 
 /// Rate limit tracking data stored in KV
@@ -55,7 +54,7 @@ pub struct RateLimitConfig {
 impl RateLimitConfig {
     /// OAuth endpoints: 20 attempts per 15 minutes per IP
     /// Increased from 5 to allow for legitimate retries and testing
-    pub fn oauth() -> Self {
+    pub const fn oauth() -> Self {
         Self {
             max_requests: 20,
             window_seconds: 900, // 15 minutes
@@ -64,7 +63,7 @@ impl RateLimitConfig {
 
     /// Token refresh: 30 attempts per hour per session
     /// Increased from 10 to handle active sessions and multiple tabs
-    pub fn token_refresh() -> Self {
+    pub const fn token_refresh() -> Self {
         Self {
             max_requests: 30,
             window_seconds: 3600, // 1 hour
@@ -73,7 +72,7 @@ impl RateLimitConfig {
 
     /// Auth check endpoint (/api/auth/me): 100 per minute per session
     /// Increased from 30 to handle frequent polling from frontend
-    pub fn auth_check() -> Self {
+    pub const fn auth_check() -> Self {
         Self {
             max_requests: 100,
             window_seconds: 60, // 1 minute
@@ -82,7 +81,7 @@ impl RateLimitConfig {
 
     /// Link creation: 100 per hour
     /// Increased from 20 to support power users and bulk operations
-    pub fn link_creation() -> Self {
+    pub const fn link_creation() -> Self {
         Self {
             max_requests: 100,
             window_seconds: 3600, // 1 hour
@@ -92,7 +91,7 @@ impl RateLimitConfig {
     /// Link listing: 200 per hour
     /// Increased from 100 to handle frequent dashboard refreshes
     #[allow(dead_code)] // TODO: Apply to link listing endpoint
-    pub fn link_listing() -> Self {
+    pub const fn link_listing() -> Self {
         Self {
             max_requests: 200,
             window_seconds: 3600, // 1 hour
@@ -101,7 +100,7 @@ impl RateLimitConfig {
 
     /// Public redirects: 300 per minute per IP
     /// Increased from 100 to handle legitimate high-traffic scenarios
-    pub fn redirect() -> Self {
+    pub const fn redirect() -> Self {
         Self {
             max_requests: 300,
             window_seconds: 60, // 1 minute
@@ -125,17 +124,17 @@ pub enum RateLimitError {
 impl RateLimitError {
     pub fn to_error_response(&self) -> String {
         match self {
-            RateLimitError::Exceeded { retry_after } => {
-                format!("Rate limit exceeded. Try again in {} seconds.", retry_after)
+            Self::Exceeded { retry_after } => {
+                format!("Rate limit exceeded. Try again in {retry_after} seconds.")
             }
-            RateLimitError::Internal(_) => "Failed to check rate limit".to_string(),
+            Self::Internal(_) => "Failed to check rate limit".to_string(),
         }
     }
 
-    pub fn retry_after(&self) -> Option<u64> {
+    pub const fn retry_after(&self) -> Option<u64> {
         match self {
-            RateLimitError::Exceeded { retry_after } => Some(*retry_after),
-            RateLimitError::Internal(_) => None,
+            Self::Exceeded { retry_after } => Some(*retry_after),
+            Self::Internal(_) => None,
         }
     }
 }
@@ -185,22 +184,16 @@ impl RateLimiter {
         };
 
         // Calculate new rate limit state
-        let (new_count, window_start) = match existing_data {
-            Some(data) => {
-                // Check if we're still in the same window
-                if now - data.window_start < config.window_seconds {
-                    // Same window, increment count
-                    (data.count + 1, data.window_start)
-                } else {
-                    // New window, reset count
-                    (1, now)
-                }
-            }
-            None => {
-                // First request, start new window
+        let (new_count, window_start) = existing_data.map_or((1, now), |data| {
+            // Check if we're still in the same window
+            if now - data.window_start < config.window_seconds {
+                // Same window, increment count
+                (data.count + 1, data.window_start)
+            } else {
+                // New window, reset count
                 (1, now)
             }
-        };
+        });
 
         // Check if rate limit exceeded
         if new_count > config.max_requests {
@@ -215,12 +208,12 @@ impl RateLimiter {
         };
 
         let value = serde_json::to_string(&new_data)
-            .map_err(|e| RateLimitError::Internal(format!("Failed to serialize: {}", e)))?;
+            .map_err(|e| RateLimitError::Internal(format!("Failed to serialize: {e}")))?;
 
         // Store with TTL equal to window duration
         if kv
             .put(key, value)
-            .map_err(|e| RateLimitError::Internal(format!("Failed to put: {}", e)))?
+            .map_err(|e| RateLimitError::Internal(format!("Failed to put: {e}")))?
             .expiration_ttl(config.window_seconds)
             .execute()
             .await
@@ -239,17 +232,17 @@ impl RateLimiter {
 
     /// Generate rate limit key for IP-based limiting
     pub fn ip_key(prefix: &str, ip: &str) -> String {
-        format!("ratelimit:{}:{}", prefix, ip)
+        format!("ratelimit:{prefix}:{ip}")
     }
 
     /// Generate rate limit key for user-based limiting
     pub fn user_key(prefix: &str, user_id: &str) -> String {
-        format!("ratelimit:{}:user:{}", prefix, user_id)
+        format!("ratelimit:{prefix}:user:{user_id}")
     }
 
     /// Generate rate limit key for session-based limiting
     pub fn session_key(prefix: &str, session_id: &str) -> String {
-        format!("ratelimit:{}:session:{}", prefix, session_id)
+        format!("ratelimit:{prefix}:session:{session_id}")
     }
 }
 

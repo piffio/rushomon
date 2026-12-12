@@ -5,10 +5,12 @@
 use crate::services::ProductService;
 use crate::utils::AppError;
 use worker::d1::D1Database;
-use worker::*;
+use worker::{Request, Response, Result, RouteContext};
 
 pub async fn handle_billing_pricing(_req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    Ok(inner(ctx).await.unwrap_or_else(|e| e.into_response()))
+    Ok(inner(ctx)
+        .await
+        .unwrap_or_else(crate::utils::errors::AppError::into_response))
 }
 
 async fn inner(ctx: RouteContext<()>) -> Result<Response, AppError> {
