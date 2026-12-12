@@ -7,6 +7,7 @@
     LinkReportWithLink,
     User
   } from "#lib/types/api.ts";
+  import { destinationDomain } from "#lib/utils/destination.ts";
   import { onMount } from "svelte";
 
   let reports = $state<LinkReportWithLink[]>([]);
@@ -27,6 +28,7 @@
   let showDisableModal = $state(false);
   let showDismissModal = $state(false);
   let selectedReport = $state<LinkReportWithLink | null>(null);
+  let selectedBlockDomain = $state("");
   let actionReason = $state("");
 
   onMount(async () => {
@@ -174,20 +176,28 @@
   }
 
   async function handleBlockDestinationDomain(report: LinkReportWithLink) {
+    const domain = destinationDomain(report.link.destination_url);
+    if (!domain) {
+      error =
+        "Cannot block a domain for this destination because no recipient or URL domain could be extracted.";
+      return;
+    }
+
     selectedReport = report;
+    selectedBlockDomain = domain;
     showBlockDomainModal = true;
     actionReason = "";
   }
 
   async function confirmBlockDomain() {
-    if (!selectedReport) return;
+    if (!selectedReport || !selectedBlockDomain) return;
 
     try {
-      // Extract domain from URL
-      const url = new URL(selectedReport.link.destination_url);
-      const domain = url.hostname;
-
-      await adminApi.blockDestination(domain, "domain", "Reviewed via report");
+      await adminApi.blockDestination(
+        selectedBlockDomain,
+        "domain",
+        "Reviewed via report"
+      );
       // Auto-resolve the report
       await adminApi.updateReportStatus(
         selectedReport.id,
@@ -279,6 +289,7 @@
     showDisableModal = false;
     showDismissModal = false;
     selectedReport = null;
+    selectedBlockDomain = "";
     actionReason = "";
   }
 </script>
@@ -589,7 +600,7 @@
         <p>Are you sure you want to block this entire domain?</p>
         <p>
           <strong>Domain:</strong>
-          {new URL(selectedReport.link.destination_url).hostname}
+          {selectedBlockDomain}
         </p>
         <p>
           <strong>Short code:</strong>

@@ -7,6 +7,7 @@
     PUBLIC_VITE_SHORT_LINK_BASE_URL
   } from "$app/env/public";
   import type { UserAgentCount } from "#lib/types/api.ts";
+  import { destinationLabel } from "#lib/utils/destination.ts";
   import {
     ArcElement,
     BarController,
@@ -426,14 +427,6 @@
     return new Date(timestamp * 1000).toLocaleDateString();
   }
 
-  function getDomain(url: string): string {
-    try {
-      return new URL(url).hostname.replace("www.", "");
-    } catch {
-      return url;
-    }
-  }
-
   let copySuccess = $state(false);
   async function copyToClipboard() {
     try {
@@ -489,7 +482,7 @@
                 class="text-gray-600 hover:text-gray-900 hover:underline truncate"
                 title={link.destination_url}
               >
-                {getDomain(link.destination_url)}
+                {destinationLabel(link.destination_url)}
               </a>
               <button
                 onclick={copyToClipboard}

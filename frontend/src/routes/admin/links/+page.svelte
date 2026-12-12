@@ -3,6 +3,7 @@
   import { adminApi } from "#lib/api/admin.ts";
   import Pagination from "#lib/components/Pagination.svelte";
   import type { AdminLink, ApiError } from "#lib/types/api.ts";
+  import { destinationDomain } from "#lib/utils/destination.ts";
   import { onMount } from "svelte";
 
   let links = $state<AdminLink[]>([]);
@@ -157,21 +158,16 @@
     blockReason = "";
   }
 
-  function extractDomain(url: string): string {
-    try {
-      const urlObj = new URL(url);
-      return urlObj.hostname;
-    } catch {
-      // If URL parsing fails, try to extract domain manually
-      // Remove protocol and path, keep just the domain
-      const withoutProtocol = url.replace(/^https?:\/\//, "");
-      const withoutPath = withoutProtocol.split("/")[0];
-      return withoutPath;
-    }
-  }
-
   function confirmBlockDomain(linkId: string, destination: string) {
-    const domain = extractDomain(destination);
+    const domain = destinationDomain(destination);
+    if (!domain) {
+      showToast(
+        "Cannot block a domain for this destination because no recipient or URL domain could be extracted",
+        "error"
+      );
+      return;
+    }
+
     confirmBlock(linkId, domain, "domain");
   }
 

@@ -1,5 +1,47 @@
 use url::Url;
 
+/// Extract the domain represented by a blacklist input.
+///
+/// Unlike generic URL hostname extraction, this understands `mailto:` URLs,
+/// whose recipient domain lives in the email address rather than in
+/// [`Url::host_str`]. Returns `None` when no non-empty domain can be derived;
+/// callers must not persist an empty domain rule because the substring match
+/// used for domain rules would otherwise match every domain.
+#[must_use]
+pub fn extract_domain_for_blacklist(destination: &str) -> Option<String> {
+    let input = destination.trim();
+    if input.is_empty() {
+        return None;
+    }
+
+    if let Ok(url) = Url::parse(input) {
+        if url.scheme() == "mailto" {
+            return crate::utils::mailto::primary_domain(&url)
+                .filter(|domain| !domain.trim().is_empty());
+        }
+
+        return url
+            .host_str()
+            .map(str::to_ascii_lowercase)
+            .filter(|domain| !domain.trim().is_empty());
+    }
+
+    // Preserve the historical bare-domain input path used by the admin UI.
+    let without_protocol = input
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let candidate = without_protocol
+        .split('/')
+        .next()
+        .unwrap_or(without_protocol)
+        .trim();
+    if candidate.is_empty() {
+        None
+    } else {
+        Some(candidate.to_ascii_lowercase())
+    }
+}
+
 /// Normalize a URL for blacklist comparison
 /// This function applies various normalization techniques to ensure that
 /// URLs that point to the same content are normalized to the same form
@@ -8,7 +50,18 @@ use url::Url;
 ///
 /// Returns an error if the operation cannot be completed.
 pub fn normalize_url_for_blacklist(input_url: &str) -> Result<String, String> {
-    let mut url = Url::parse(input_url).map_err(|e| format!("Failed to parse URL: {e}"))?;
+    let url = Url::parse(input_url).map_err(|e| format!("Failed to parse URL: {e}"))?;
+
+    // Host/path-oriented normalization is meaningless for mailto. Use a
+    // scheme-specific canonical form so exact rules catch obvious equivalent
+    // recipient and header encodings without corrupting the address list.
+    if url.scheme() == "mailto" {
+        return Ok(crate::utils::mailto::canonicalize_mailto_for_blacklist(
+            &url,
+        ));
+    }
+
+    let mut url = url;
 
     // 1. Convert scheme and host to lowercase (RFC 3986)
     let scheme = url.scheme().to_lowercase();
@@ -278,6 +331,84 @@ mod tests {
         assert!(!are_urls_effectively_same(
             "http://example.com",
             "http://different.com"
+        ));
+    }
+
+    #[test]
+    fn test_extract_domain_for_blacklist() {
+        assert_eq!(
+            extract_domain_for_blacklist("https://WWW.Example.COM/path").as_deref(),
+            Some("www.example.com")
+        );
+        assert_eq!(
+            extract_domain_for_blacklist("mailto:user@Example.COM").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            extract_domain_for_blacklist("mailto:user%40Example.COM").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            extract_domain_for_blacklist("mailto:?cc=user@Example.COM").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            extract_domain_for_blacklist("Example.COM/path").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(extract_domain_for_blacklist("mailto:?subject=Hi"), None);
+        assert_eq!(extract_domain_for_blacklist("   "), None);
+        assert_eq!(extract_domain_for_blacklist("javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn test_mailto_exact_normalization_equivalent_forms() {
+        let equivalent_pairs = [
+            ("mailto:test@example.com", "mailto:test%40example.com"),
+            ("mailto:test@EXAMPLE.com", "mailto:test@example.com"),
+            (
+                "mailto:a@example.com,b@example.com",
+                "mailto:b@example.com,a%40example.com",
+            ),
+            (
+                "mailto:a@example.com?to=b@example.com",
+                "mailto:b@example.com,a@example.com",
+            ),
+            (
+                "mailto:a@example.com?cc=c@example.com,d@example.com",
+                "mailto:a@example.com?cc=d@example.com,c@example.com",
+            ),
+            (
+                "mailto:a@example.com?subject=Hi&body=There",
+                "mailto:a@example.com?body=There&%73ubject=Hi",
+            ),
+            (
+                "mailto:a@example.com?subject=C++",
+                "mailto:a@example.com?subject=C%2B%2B",
+            ),
+        ];
+
+        for (url1, url2) in equivalent_pairs {
+            assert!(
+                are_urls_effectively_same(url1, url2),
+                "mailto URLs should normalize to the same exact key: {url1} vs {url2}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_mailto_exact_normalization_preserves_semantic_differences() {
+        assert!(!are_urls_effectively_same(
+            "mailto:Test@example.com",
+            "mailto:test@example.com"
+        ));
+        assert!(!are_urls_effectively_same(
+            "mailto:a@example.com?subject=Hello",
+            "mailto:a@example.com?subject=hello"
+        ));
+        assert!(!are_urls_effectively_same(
+            "mailto:a@example.com?subject=C++",
+            "mailto:a@example.com?subject=C%20%20"
         ));
     }
 }

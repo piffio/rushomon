@@ -132,23 +132,40 @@ impl BlacklistRepository {
             return Ok(true);
         }
 
-        // Then check domain match (still uses original domain extraction logic)
+        // Then check domain matches. mailto recipients do not have a URL host;
+        // every recipient domain must be considered so a blocked domain cannot
+        // be hidden behind an allowed first recipient or in Cc/Bcc.
         let Ok(url) = url::Url::parse(destination) else {
             return Ok(false);
         };
 
-        let domain = url.host_str().unwrap_or("");
-        let domain_stmt = db.prepare(
-            "SELECT 1 FROM destination_blacklist
-             WHERE ?1 LIKE '%' || destination || '%' AND match_type = 'domain'
-             LIMIT 1",
-        );
-        if let Ok(Some(_)) = domain_stmt
-            .bind(&[domain.into()])?
-            .first::<serde_json::Value>(None)
-            .await
-        {
-            return Ok(true);
+        let domains = if url.scheme() == "mailto" {
+            crate::utils::mailto::recipient_domains(&url)
+        } else {
+            url.host_str()
+                .map_or_else(Vec::new, |host| vec![host.to_ascii_lowercase()])
+        };
+
+        for domain in domains {
+            if domain.is_empty() {
+                continue;
+            }
+            // `instr` implements the intended literal substring match without
+            // SQLite's low LIKE-pattern complexity limit for long domains.
+            let domain_stmt = db.prepare(
+                "SELECT 1 FROM destination_blacklist
+                 WHERE destination <> ''
+                   AND instr(lower(?1), lower(destination)) > 0
+                   AND match_type = 'domain'
+                 LIMIT 1",
+            );
+            if let Ok(Some(_)) = domain_stmt
+                .bind(&[domain.into()])?
+                .first::<serde_json::Value>(None)
+                .await
+            {
+                return Ok(true);
+            }
         }
 
         // Finally, check if any normalized blacklist entries match our normalized destination
