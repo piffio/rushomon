@@ -453,21 +453,24 @@
     }
   });
 
-  // Auto-switch to Email mode when a mailto: URL is typed or pasted into the
-  // web destination field, parsing it into the composer fields.
-  $effect(() => {
-    if (linkType === "web" && isMailto(destinationUrl)) {
-      const parts = parseMailto(destinationUrl);
-      emailTo = parts.to;
-      emailSubject = parts.subject;
-      emailBody = parts.body;
-      emailCc = parts.cc;
-      emailBcc = parts.bcc;
-      showEmailCcBcc = !!(parts.cc || parts.bcc);
-      destinationUrl = "";
-      linkType = "email";
+  function convertMailtoDestinationToEmail(value: string) {
+    const parts = parseMailto(value);
+    emailTo = parts.to;
+    emailSubject = parts.subject;
+    emailBody = parts.body;
+    emailCc = parts.cc;
+    emailBcc = parts.bcc;
+    showEmailCcBcc = !!(parts.cc || parts.bcc);
+    destinationUrl = "";
+    linkType = "email";
+  }
+
+  function handleDestinationInput(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (linkType === "web" && isMailto(input.value)) {
+      convertMailtoDestinationToEmail(input.value);
     }
-  });
+  }
 
   // Suggest a title for email links: the subject if present, otherwise the
   // first recipient. Runs while the title is still auto-managed; once the user
@@ -609,6 +612,7 @@
               id="destination-url"
               type="url"
               bind:value={destinationUrl}
+              oninput={handleDestinationInput}
               required
               placeholder="https://example.com/very/long/url"
               class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"

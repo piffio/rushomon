@@ -2,6 +2,8 @@
   import { backdropClose } from "#lib/actions/backdropClose.ts";
   import { adminApi } from "#lib/api/admin.ts";
   import type { BlacklistEntry } from "#lib/types/api.ts";
+  import { destinationDomain } from "#lib/utils/destination.ts";
+  import { isMailto } from "#lib/utils/mailto.ts";
   import { onMount } from "svelte";
 
   let entries = $state<BlacklistEntry[]>([]);
@@ -35,6 +37,10 @@
   function detectMatchType(destination: string): "exact" | "domain" {
     const trimmed = destination.trim();
 
+    if (isMailto(trimmed)) {
+      return "exact";
+    }
+
     // If it looks like a domain (no protocol, no path, just domain.tld)
     if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
       // Simple domain pattern - no slashes, no special URL characters
@@ -60,6 +66,11 @@
     newMatchType = detectMatchType(newDestination);
   }
 
+  function requiresDomainExtraction(destination: string): boolean {
+    const trimmed = destination.trim();
+    return isMailto(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  }
+
   async function handleAddEntry() {
     // Clear previous errors
     destinationError = "";
@@ -70,6 +81,14 @@
 
     if (!newDestination.trim()) {
       destinationError = "Destination URL or domain is required";
+      hasError = true;
+    } else if (
+      newMatchType === "domain" &&
+      requiresDomainExtraction(newDestination) &&
+      !destinationDomain(newDestination)
+    ) {
+      destinationError =
+        "This destination does not contain a domain that can be blocked";
       hasError = true;
     }
 

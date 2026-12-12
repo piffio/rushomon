@@ -74,7 +74,7 @@ export function buildMailto(parts: MailtoParts): string {
 
 function decode(value: string): string {
   try {
-    return decodeURIComponent(value.replace(/\+/g, " "));
+    return decodeURIComponent(value);
   } catch {
     return value;
   }
@@ -104,7 +104,7 @@ export function parseMailto(value: string): MailtoParts {
     for (const pair of queryPart.split("&")) {
       if (!pair) continue;
       const eq = pair.indexOf("=");
-      const key = (eq >= 0 ? pair.slice(0, eq) : pair).toLowerCase();
+      const key = decode(eq >= 0 ? pair.slice(0, eq) : pair).toLowerCase();
       const raw = eq >= 0 ? pair.slice(eq + 1) : "";
       const val = decode(raw);
       switch (key) {

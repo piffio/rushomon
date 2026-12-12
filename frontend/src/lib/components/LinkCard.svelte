@@ -4,6 +4,8 @@
     PUBLIC_VITE_SHORT_LINK_BASE_URL
   } from "$app/env/public";
   import type { Link, TagWithCount } from "#lib/types/api.ts";
+  import { destinationLabel } from "#lib/utils/destination.ts";
+  import { isMailto } from "#lib/utils/mailto.ts";
   import { fade } from "svelte/transition";
   import LoadingButton from "./LoadingButton.svelte";
 
@@ -92,27 +94,7 @@
     return new Date(timestamp * 1000).toLocaleDateString();
   }
 
-  const isEmailLink = $derived(
-    link.destination_url.toLowerCase().startsWith("mailto:")
-  );
-
-  // Extract a clean display label from the destination URL.
-  function getDomain(url: string): string {
-    if (url.toLowerCase().startsWith("mailto:")) {
-      const address = url.slice("mailto:".length).split("?")[0].split(",")[0];
-      try {
-        return decodeURIComponent(address) || "email";
-      } catch {
-        return address || "email";
-      }
-    }
-    try {
-      const urlObj = new URL(url);
-      return urlObj.hostname.replace("www.", "");
-    } catch {
-      return url;
-    }
-  }
+  const isEmailLink = $derived(isMailto(link.destination_url));
 </script>
 
 <div
@@ -176,7 +158,9 @@
                 />
               </svg>
             {/if}
-            <span class="truncate">{getDomain(link.destination_url)}</span>
+            <span class="truncate"
+              >{destinationLabel(link.destination_url)}</span
+            >
           </a>
         </div>
       </div>
