@@ -216,6 +216,106 @@ pub fn primary_domain(url: &Url) -> Option<String> {
     recipient_domains(url).into_iter().next()
 }
 
+const HEX_UPPERCASE: &[u8; 16] = b"0123456789ABCDEF";
+
+/// Percent-encode using RFC 3986 unreserved characters and uppercase hex.
+/// This intentionally differs from form encoding: spaces are `%20` and `+`
+/// is percent-encoded rather than carrying a special meaning.
+fn encode_mailto_component(decoded: &str) -> String {
+    let mut out = String::with_capacity(decoded.len());
+    for byte in decoded.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(*byte));
+            }
+            _ => {
+                out.push('%');
+                out.push(char::from(HEX_UPPERCASE[usize::from(byte >> 4)]));
+                out.push(char::from(HEX_UPPERCASE[usize::from(byte & 0x0f)]));
+            }
+        }
+    }
+    out
+}
+
+/// Canonicalize recipient addresses for exact blacklist comparison. Recipient
+/// order is not semantically meaningful, and domains are case-insensitive;
+/// local parts remain case-sensitive because RFC 5321 does not require them
+/// to be case-insensitive.
+fn canonicalize_recipients(recipients: Vec<String>) -> Vec<String> {
+    let mut canonical: Vec<String> = recipients
+        .into_iter()
+        .map(|recipient| {
+            recipient.split_once('@').map_or_else(
+                || recipient.clone(),
+                |(local, domain)| format!("{}@{}", local, domain.to_ascii_lowercase()),
+            )
+        })
+        .collect();
+    canonical.sort();
+    canonical.dedup();
+    canonical
+}
+
+fn canonicalize_recipient_list(raw: &str) -> String {
+    canonicalize_recipients(split_address_list(raw)).join(",")
+}
+
+/// Canonicalize obvious equivalent `mailto:` forms for exact blacklist matching.
+///
+/// The result is an internal comparison key rather than a user-facing URL. It
+/// canonicalizes percent-encoding, recipient-domain case, recipient ordering,
+/// header-name case, and query ordering. Path recipients and `to` recipients
+/// are merged because both contribute to the same To field. Subject/body text
+/// and recipient local parts remain case-sensitive.
+pub(crate) fn canonicalize_mailto_for_blacklist(url: &Url) -> String {
+    let recipients = canonicalize_recipients(to_recipients(url));
+    let mut canonical = String::from("mailto:");
+    canonical.push_str(
+        &recipients
+            .iter()
+            .map(|recipient| encode_mailto_component(recipient))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for (key, value) in mailto_query_pairs(url) {
+        let key = key.to_ascii_lowercase();
+        // `to` recipients have already been merged into the canonical path.
+        if key == "to" {
+            continue;
+        }
+
+        let value = if key == "cc" || key == "bcc" {
+            canonicalize_recipient_list(&value)
+        } else {
+            value
+        };
+        fields.push((key, value));
+    }
+
+    fields.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    if !fields.is_empty() {
+        canonical.push('?');
+        canonical.push_str(
+            &fields
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}={}",
+                        encode_mailto_component(key),
+                        encode_mailto_component(value)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("&"),
+        );
+    }
+
+    canonical
+}
+
 /// Format a recipient list for display, omitting an empty row altogether.
 fn display_list(addresses: &[String]) -> Option<String> {
     if addresses.is_empty() {

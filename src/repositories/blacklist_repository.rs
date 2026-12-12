@@ -132,33 +132,40 @@ impl BlacklistRepository {
             return Ok(true);
         }
 
-        // Then check domain match (still uses original domain extraction logic)
+        // Then check domain matches. mailto recipients do not have a URL host;
+        // every recipient domain must be considered so a blocked domain cannot
+        // be hidden behind an allowed first recipient or in Cc/Bcc.
         let Ok(url) = url::Url::parse(destination) else {
             return Ok(false);
         };
 
-        // For mailto: the domain lives in the email address, not host_str().
-        let mailto_domain = if url.scheme() == "mailto" {
-            crate::utils::mailto::primary_domain(&url).unwrap_or_default()
+        let domains = if url.scheme() == "mailto" {
+            crate::utils::mailto::recipient_domains(&url)
         } else {
-            String::new()
+            url.host_str()
+                .map_or_else(Vec::new, |host| vec![host.to_ascii_lowercase()])
         };
-        let domain = if mailto_domain.is_empty() {
-            url.host_str().unwrap_or("")
-        } else {
-            mailto_domain.as_str()
-        };
-        let domain_stmt = db.prepare(
-            "SELECT 1 FROM destination_blacklist
-             WHERE ?1 LIKE '%' || destination || '%' AND match_type = 'domain'
-             LIMIT 1",
-        );
-        if let Ok(Some(_)) = domain_stmt
-            .bind(&[domain.into()])?
-            .first::<serde_json::Value>(None)
-            .await
-        {
-            return Ok(true);
+
+        for domain in domains {
+            if domain.is_empty() {
+                continue;
+            }
+            // `instr` implements the intended literal substring match without
+            // SQLite's low LIKE-pattern complexity limit for long domains.
+            let domain_stmt = db.prepare(
+                "SELECT 1 FROM destination_blacklist
+                 WHERE destination <> ''
+                   AND instr(lower(?1), lower(destination)) > 0
+                   AND match_type = 'domain'
+                 LIMIT 1",
+            );
+            if let Ok(Some(_)) = domain_stmt
+                .bind(&[domain.into()])?
+                .first::<serde_json::Value>(None)
+                .await
+            {
+                return Ok(true);
+            }
         }
 
         // Finally, check if any normalized blacklist entries match our normalized destination

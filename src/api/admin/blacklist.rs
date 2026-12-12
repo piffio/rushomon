@@ -45,7 +45,14 @@ async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response
         .get("destination")
         .and_then(|d| d.as_str())
         .ok_or_else(|| AppError::BadRequest("Missing 'destination' field".to_string()))?
+        .trim()
         .to_string();
+
+    if destination.is_empty() {
+        return Err(AppError::BadRequest(
+            "Destination must not be empty".to_string(),
+        ));
+    }
 
     let match_type = match body.get("match_type").and_then(|m| m.as_str()) {
         Some(m) if m == "exact" || m == "domain" => m.to_string(),
@@ -73,25 +80,14 @@ async fn inner_block(mut req: Request, ctx: RouteContext<()>) -> Result<Response
                 destination.clone()
             }
         }
-    } else if let Ok(url) = url::Url::parse(&destination) {
-        url.host_str().unwrap_or(&destination).to_string()
     } else {
-        console_log!(
-            "{}",
-            serde_json::json!({
-                "event": "domain_extract_failed",
-                "url": destination,
-                "level": "warn"
-            })
-        );
-        let without_protocol = destination
-            .trim_start_matches("http://")
-            .trim_start_matches("https://");
-        without_protocol
-            .split('/')
-            .next()
-            .unwrap_or(without_protocol)
-            .to_string()
+        crate::utils::url_normalization::extract_domain_for_blacklist(&destination).ok_or_else(
+            || {
+                AppError::BadRequest(
+                    "Could not extract a non-empty domain from destination".to_string(),
+                )
+            },
+        )?
     };
 
     let reason = body
