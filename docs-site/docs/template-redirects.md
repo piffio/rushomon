@@ -83,13 +83,13 @@ values:
 https://example.com/archive/{{ now() | dateformat(format="short") }}
 ```
 
-The format filters accept `short`, `medium`, `long`, `full`, and documented
-MiniJinja-contrib format strings. `datetimeformat` and `timeformat` also accept
-`iso` and `unix`. Named timezone conversion is not enabled; do not pass a `tz`
-argument. `now()` is always UTC.
+The format filters accept `short`, `medium`, `long`, `full`, and custom format
+strings using Jiff's `strftime`-style syntax such as `%Y-%m-%d` or `%H:%M`.
+`datetimeformat` and `timeformat` also accept `iso` and `unix`. Named timezone
+conversion is not enabled; do not pass a `tz` argument. `now()` is always UTC.
 
 Template source is limited to 4 KiB, rendered output to 8 KiB, and execution to
-20,000 MiniJinja fuel units to protect redirect availability.
+10,000 MiniJinja fuel units to protect redirect availability.
 
 Templates use the MiniJinja runtime. Includes, imports, template inheritance,
 asynchronous filters, custom global functions, and unsupported filters such as

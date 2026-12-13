@@ -1,5 +1,5 @@
 use crate::utils::device::{DeviceType, detect_device};
-use minijinja::{Environment, UndefinedBehavior};
+use minijinja::{Environment, UndefinedBehavior, value::Serde};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,7 +11,7 @@ use worker::Request;
 
 pub const MAX_TEMPLATE_SOURCE_BYTES: usize = 4 * 1024;
 pub const MAX_RENDERED_URL_BYTES: usize = 8 * 1024;
-pub const TEMPLATE_FUEL: u64 = 20_000;
+pub const TEMPLATE_FUEL: u64 = 10_000;
 const TEMPLATE_RECURSION_LIMIT: usize = 32;
 const ALLOWED_HEADERS: &[&str] = &[
     "accept",
@@ -180,7 +180,7 @@ pub fn render_redirect_template(
         .map_err(|_| TemplateError::InvalidSyntax)?;
     let mut output = CappedWriter::new(MAX_RENDERED_URL_BYTES);
     template
-        .render_captured_to(context, &mut output)
+        .render_captured_to(Serde(context), &mut output)
         .map_err(|_| {
             if output.exceeded {
                 TemplateError::OutputTooLong
@@ -357,6 +357,23 @@ mod tests {
     }
 
     #[test]
+    fn custom_datetime_formats_use_strftime_syntax() {
+        let rendered = render_redirect_template(
+            "{{ 0 | dateformat(format='%Y/%m/%d') }}|{{ 0 | timeformat(format='%H:%M') }}",
+            &context(),
+        )
+        .unwrap();
+        assert_eq!(rendered, "1970/01/01|00:00");
+    }
+
+    #[test]
+    fn timezone_conversion_is_not_enabled() {
+        let result =
+            render_redirect_template("{{ 0 | datetimeformat(tz='Europe/Vienna') }}", &context());
+        assert_eq!(result, Err(TemplateError::RenderFailed));
+    }
+
+    #[test]
     fn now_returns_a_unix_timestamp() {
         let rendered =
             render_redirect_template("{{ now() | datetimeformat(format='unix') }}", &context())
@@ -397,14 +414,83 @@ mod tests {
         );
     }
 
+    fn render_error_kind(source: &str) -> minijinja::ErrorKind {
+        let environment = template_environment();
+        let template = environment.template_from_str(source).unwrap();
+        let context = context();
+        let mut output = CappedWriter::new(MAX_RENDERED_URL_BYTES);
+        template
+            .render_captured_to(Serde(&context), &mut output)
+            .unwrap_err()
+            .kind()
+    }
+
+    fn fuel_consumed(source: &str) -> u64 {
+        let environment = template_environment();
+        let template = environment.template_from_str(source).unwrap();
+        let context = context();
+        let mut output = CappedWriter::new(MAX_RENDERED_URL_BYTES);
+        let captured = template
+            .render_captured_to(Serde(&context), &mut output)
+            .unwrap();
+        captured.state().fuel_levels().unwrap().0
+    }
+
+    fn assert_out_of_fuel(source: &str) {
+        assert_eq!(render_error_kind(source), minijinja::ErrorKind::OutOfFuel);
+        assert_eq!(
+            render_redirect_template(source, &context()),
+            Err(TemplateError::RenderFailed)
+        );
+    }
+
+    #[test]
+    fn representative_templates_use_a_small_fraction_of_the_fuel_budget() {
+        let cases = [
+            "https://example.com/{{ request.query.q | urlencode }}",
+            "{% if request.device.type == 'mobile' %}https://m.example.com/{{ request.query.q | urlencode }}{% else %}https://example.com/{{ request.query.q | urlencode }}{% endif %}",
+            "https://example.com/?q={{ request.query_all.q | join(',') | urlencode }}&date={{ now() | datetimeformat(format='iso') }}",
+            "{% for value in request.query_all.q %}https://example.com/{{ value | urlencode }}{% endfor %}",
+            "{{ ['https://a.example', 'https://b.example'] | random }}?bucket={{ randrange(100) }}",
+        ];
+
+        for source in cases {
+            assert!(
+                fuel_consumed(source) < 500,
+                "representative template consumed too much fuel: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn fuel_preflights_large_repeated_string_allocation() {
+        assert_out_of_fuel("{{ 'x' * 10000000 }}");
+    }
+
+    #[test]
+    fn fuel_limits_large_concatenated_intermediate_values() {
+        assert_out_of_fuel(
+            "{% set x = 'x' * 1000 %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{{ x }}",
+        );
+    }
+
+    #[test]
+    fn fuel_limits_expensive_join_and_sequence_iteration() {
+        assert_out_of_fuel("{{ range(100000) | join(',') }}");
+    }
+
     #[test]
     fn fuel_limits_expensive_templates() {
+        assert_out_of_fuel(
+            "{% for item in range(10000) %}{% set value = item %}{% endfor %}https://example.com",
+        );
+    }
+
+    #[test]
+    fn output_limit_applies_to_intermediate_template_values() {
         assert_eq!(
-            render_redirect_template(
-                "{% for item in range(1000000) %}{% set value = item %}{% endfor %}https://example.com",
-                &context(),
-            ),
-            Err(TemplateError::RenderFailed)
+            render_redirect_template("{{ 'x' * 9000 }}", &context()),
+            Err(TemplateError::OutputTooLong)
         );
     }
 

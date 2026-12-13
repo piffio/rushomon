@@ -1139,6 +1139,58 @@ async fn test_template_redirect_failures_do_not_record_clicks() {
 }
 
 #[tokio::test]
+async fn test_template_resource_limits_do_not_redirect_or_record_clicks() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "{{ 'x' * 10000000 }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let response = public_client
+        .get(format!(
+            "{}/{}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+}
+
+#[tokio::test]
 async fn test_template_redirect_checks_rendered_domain_blacklist() {
     let auth_client = authenticated_client();
     let public_client = test_client();
