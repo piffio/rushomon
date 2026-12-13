@@ -1,11 +1,11 @@
 use crate::kv;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
 use crate::models::{AnalyticsEvent, link::LinkStatus};
-use crate::repositories::{BlacklistRepository, CustomDomainRepository, LinkRepository};
+use crate::repositories::{CustomDomainRepository, LinkRepository, TemplateRedirectPolicy};
 use crate::utils::device::{DeviceType, detect_device};
 use crate::utils::{
-    TemplateContext, get_client_ip, get_frontend_url, hash_ip, now_timestamp,
-    render_redirect_template, validate_http_url,
+    TemplateContext, fixed_template_origin_matches, get_client_ip, get_frontend_url, hash_ip,
+    now_timestamp, render_redirect_template, validate_http_url,
 };
 use chrono::TimeZone;
 use std::future::Future;
@@ -253,13 +253,15 @@ pub async fn handle_redirect(
 
     if mapping.is_template {
         let Ok(db) = ctx.env.get_binding::<D1Database>("rushomon") else {
-            log_template_failure(&mapping.link_id, "blacklist_unavailable");
+            log_template_failure(&mapping.link_id, "policy_unavailable");
             return template_failure(not_found_url);
         };
-        let blacklist_result = BlacklistRepository::new()
-            .is_final_destination_blacklisted(&db, destination_url.as_str())
+        let policy_result = LinkRepository::new()
+            .get_template_redirect_policy(&db, &mapping.link_id, destination_url.as_str())
             .await;
-        if let Err(category) = template_blacklist_decision(&blacklist_result) {
+        if let Err(category) =
+            template_policy_decision(&policy_result, effective_destination, &destination_url)
+        {
             log_template_failure(&mapping.link_id, category);
             return template_failure(not_found_url);
         }
@@ -398,27 +400,101 @@ fn template_failure(not_found_url: Url) -> Result<RedirectResult> {
     })
 }
 
-const fn template_blacklist_decision(
-    result: &Result<bool>,
+fn template_policy_decision(
+    result: &Result<Option<TemplateRedirectPolicy>>,
+    template_source: &str,
+    final_url: &Url,
 ) -> std::result::Result<(), &'static str> {
-    match result {
-        Ok(false) => Ok(()),
-        Ok(true) => Err("blacklisted"),
-        Err(_) => Err("blacklist_unavailable"),
+    let Ok(Some(policy)) = result else {
+        return Err("policy_unavailable");
+    };
+
+    if policy.blacklisted {
+        return Err("blacklisted");
     }
+    if !policy.dynamic_hosts_enabled && !fixed_template_origin_matches(template_source, final_url) {
+        return Err("dynamic_host");
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::template_blacklist_decision;
+    use super::{TemplateRedirectPolicy, template_policy_decision};
+    use worker::Url;
+
+    fn policy(dynamic_hosts_enabled: bool, blacklisted: bool) -> TemplateRedirectPolicy {
+        TemplateRedirectPolicy {
+            tier: "pro".to_string(),
+            dynamic_hosts_enabled,
+            blacklisted,
+        }
+    }
 
     #[test]
-    fn template_blacklist_errors_fail_closed() {
-        assert_eq!(template_blacklist_decision(&Ok(false)), Ok(()));
-        assert_eq!(template_blacklist_decision(&Ok(true)), Err("blacklisted"));
+    fn template_policy_errors_fail_closed() {
+        let final_url = Url::parse("https://example.com/").unwrap();
         assert_eq!(
-            template_blacklist_decision(&Err(worker::Error::RustError("unavailable".to_string()))),
-            Err("blacklist_unavailable")
+            template_policy_decision(&Ok(None), "https://example.com/", &final_url),
+            Err("policy_unavailable")
+        );
+        assert_eq!(
+            template_policy_decision(
+                &Err(worker::Error::RustError("unavailable".to_string())),
+                "https://example.com/",
+                &final_url
+            ),
+            Err("policy_unavailable")
+        );
+    }
+
+    #[test]
+    fn template_policy_rejects_blacklisted_final_url() {
+        let final_url = Url::parse("https://example.com/?utm_source=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, true))),
+                "https://example.com/",
+                &final_url
+            ),
+            Err("blacklisted")
+        );
+    }
+
+    #[test]
+    fn template_policy_enforces_fixed_origin_when_dynamic_hosts_are_disabled() {
+        let matching_url = Url::parse("https://example.com/search?q=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, false))),
+                "https://example.com/search?q={{ request.query.q | urlencode }}",
+                &matching_url
+            ),
+            Ok(())
+        );
+
+        let mismatched_url = Url::parse("https://evil.example/search?q=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, false))),
+                "https://example.com/search?q={{ request.query.q | urlencode }}",
+                &mismatched_url
+            ),
+            Err("dynamic_host")
+        );
+    }
+
+    #[test]
+    fn template_policy_allows_other_origins_when_dynamic_hosts_are_enabled() {
+        let final_url = Url::parse("https://evil.example/landing").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(true, false))),
+                "https://{{ request.query.host }}/landing",
+                &final_url
+            ),
+            Ok(())
         );
     }
 }

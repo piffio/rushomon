@@ -25,6 +25,7 @@ export interface PublicSettings {
   active_discount_amount_business_monthly: number;
   active_discount_amount_business_annual: number;
   email_notifications_enabled: boolean;
+  template_dynamic_hosts_enabled: boolean;
 }
 
 export const settingsApi = {

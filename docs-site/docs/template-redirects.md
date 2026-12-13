@@ -17,6 +17,41 @@ Template links always use a `307` temporary redirect and return `Cache-Control:
 private, no-store`. This prevents a browser or intermediary from caching one
 visitor's rendered destination for another visitor.
 
+## Dynamic host policy
+
+By default, an instance does **not** allow templates to choose their destination
+host dynamically. Every template destination must start with a fixed literal
+absolute HTTP or HTTPS origin, and the host must be complete before the first
+template expression. Expressions may appear after the authority is terminated by
+`/`, `?`, or `#`:
+
+```text
+https://example.com/{{ request.query.q | urlencode }}
+https://example.com/search?q={{ request.query.q | urlencode }}
+https://example.com?campaign={{ request.query.c | urlencode }}
+```
+
+For example, these are rejected while dynamic hosts are disabled:
+
+```text
+{{ request.query.target }}
+https://{{ request.query.host }}/landing
+https://example.com{{ request.query.suffix }}
+```
+
+This is intentionally conservative: leading comments or control flow before the
+fixed origin are also rejected, even if every branch might eventually produce
+the same host. Device-specific destinations are validated independently and may
+use different fixed origins from the default destination. Rushomon enforces the
+same origin again at render time against the final redirect URL, so existing
+non-conforming templates fail closed if dynamic hosts are later disabled.
+
+An administrator can enable **Allow dynamic template hosts** in Instance
+Settings when dynamic host routing is explicitly acceptable for the instance.
+This increases cloaking and scanner-evasion risk because visitor-, location-,
+time-, or randomness-dependent host changes can make proactive moderation less
+effective.
+
 ## Request context
 
 The following values are available:
@@ -76,7 +111,7 @@ https://example.com/?channel={{ request.query_all.channel | random }}
 ```
 
 ```text
-{% if randrange(100) < 20 %}https://a.example{% else %}https://b.example{% endif %}
+https://example.com/{% if randrange(100) < 20 %}experiment{% else %}control{% endif %}
 ```
 
 These utilities are suitable for traffic distribution, not security-sensitive

@@ -43,9 +43,17 @@ impl SettingsService {
     }
 
     /// Get a single setting value by key
-    #[allow(dead_code)]
     pub async fn get_setting(&self, db: &D1Database, key: &str) -> Result<Option<String>> {
         self.repository.get_setting(db, key).await
+    }
+
+    /// Whether redirect templates may dynamically choose their destination host.
+    /// The secure default is false when the setting row is absent.
+    pub async fn template_dynamic_hosts_enabled(&self, db: &D1Database) -> Result<bool> {
+        Ok(self
+            .get_setting(db, "template_dynamic_hosts_enabled")
+            .await?
+            .is_some_and(|value| value == "true"))
     }
 
     /// Validate and update a setting
@@ -78,6 +86,14 @@ impl SettingsService {
                 if value != "true" && value != "false" {
                     return Err(AppError::BadRequest(
                         "Invalid value for 'founder_pricing_active'. Must be 'true' or 'false'"
+                            .to_string(),
+                    ));
+                }
+            }
+            "template_dynamic_hosts_enabled" => {
+                if value != "true" && value != "false" {
+                    return Err(AppError::BadRequest(
+                        "Invalid value for 'template_dynamic_hosts_enabled'. Must be 'true' or 'false'"
                             .to_string(),
                     ));
                 }
@@ -165,6 +181,9 @@ impl SettingsService {
         let founder_pricing_active = settings
             .get("founder_pricing_active")
             .is_some_and(|v| v == "true");
+        let template_dynamic_hosts_enabled = settings
+            .get("template_dynamic_hosts_enabled")
+            .is_some_and(|v| v == "true");
 
         // Helper to parse setting as i64 (with default)
         let get_setting_i64 = |key: &str, default: i64| -> i64 {
@@ -195,6 +214,7 @@ impl SettingsService {
 
         Ok(serde_json::json!({
             "founder_pricing_active": founder_pricing_active,
+            "template_dynamic_hosts_enabled": template_dynamic_hosts_enabled,
             "min_random_code_length": effective_min_random,
             "min_custom_code_length": effective_min_custom,
             "system_min_code_length": system_min,

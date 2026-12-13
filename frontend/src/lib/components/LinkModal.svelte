@@ -141,6 +141,7 @@
     isOpen?: boolean;
     usage?: UsageResponse | null;
     activeDomains?: CustomDomain[];
+    templateDynamicHostsEnabled?: boolean;
     minShortCodeLength?: number;
     maxShortCodeLength?: number;
   }
@@ -150,6 +151,7 @@
     isOpen = $bindable(false),
     usage = null,
     activeDomains = [],
+    templateDynamicHostsEnabled = false,
     // Provide default values if not passed down
     minShortCodeLength = DEFAULT_MIN_CUSTOM_CODE_LENGTH,
     maxShortCodeLength = MAX_SHORT_CODE_LENGTH
@@ -406,6 +408,63 @@
     }
   }
 
+  function hasFixedTemplateOrigin(value: string): boolean {
+    const source = value.trim();
+    const lowerSource = source.toLowerCase();
+    const schemeLength = lowerSource.startsWith("https://")
+      ? 8
+      : lowerSource.startsWith("http://")
+        ? 7
+        : 0;
+    if (schemeLength === 0) return false;
+
+    const delimiterIndexes = ["{{", "{%", "{#"]
+      .map((delimiter) => source.indexOf(delimiter))
+      .filter((index) => index >= 0);
+    const firstDelimiter =
+      delimiterIndexes.length > 0
+        ? Math.min(...delimiterIndexes)
+        : source.length;
+
+    const authoritySearch = source.slice(schemeLength);
+    let authorityLength = authoritySearch.length;
+    for (let index = 0; index < authoritySearch.length; index += 1) {
+      if (["/", "?", "#"].includes(authoritySearch[index])) {
+        authorityLength = index;
+        break;
+      }
+    }
+    const authorityEnd = schemeLength + authorityLength;
+    if (authorityLength === 0 || firstDelimiter < authorityEnd) return false;
+
+    try {
+      const originUrl = new URL(source.slice(0, authorityEnd));
+      return (
+        ["http:", "https:"].includes(originUrl.protocol) && !!originUrl.host
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function validateFixedTemplateOrigins(): boolean {
+    if (!isTemplate || templateDynamicHostsEnabled) return true;
+
+    const templateDestinations: Array<[string, string]> = [
+      ["Destination template", destinationUrl],
+      ["iOS template", iosUrl],
+      ["Android template", androidUrl],
+      ["Desktop template", desktopUrl]
+    ];
+    for (const [label, template] of templateDestinations) {
+      if (template.trim() && !hasFixedTemplateOrigin(template)) {
+        error = `${label} must start with a fixed absolute HTTP/HTTPS origin because dynamic template hosts are disabled on this instance. Expressions may begin after the first '/', '?', or '#'.`;
+        return false;
+      }
+    }
+    return true;
+  }
+
   async function handleSubmit(e: Event) {
     e.preventDefault();
     loading = true;
@@ -439,6 +498,10 @@
         });
       } else {
         destination = destinationUrl.trim();
+      }
+
+      if (!isEmail && !validateFixedTemplateOrigins()) {
+        return;
       }
 
       const utmParams: UtmParams | undefined =
@@ -879,6 +942,13 @@
                     class="mt-2 block overflow-x-auto rounded-lg bg-gray-900 px-3 py-2 font-mono text-xs leading-5 text-gray-100"
                     >{"https://example.com/search?q={{ request.query.q | default('') | urlencode }}"}</code
                   >
+                  {#if !templateDynamicHostsEnabled}
+                    <p class="mt-2 text-xs leading-5 text-amber-700">
+                      Dynamic template hosts are disabled on this instance.
+                      Start each template with a fixed HTTP/HTTPS origin;
+                      expressions may appear after the first '/', '?', or '#'.
+                    </p>
+                  {/if}
                 </div>
 
                 <div class="space-y-4 px-4 py-3">

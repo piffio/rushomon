@@ -4,6 +4,33 @@ use serde_json::json;
 mod common;
 use common::*;
 
+async fn get_template_dynamic_hosts_setting(client: &reqwest::Client) -> String {
+    let response = client
+        .get(format!("{}/api/admin/settings", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings: serde_json::Value = response.json().await.unwrap();
+    settings["template_dynamic_hosts_enabled"]
+        .as_str()
+        .unwrap_or("false")
+        .to_string()
+}
+
+async fn set_template_dynamic_hosts_setting(client: &reqwest::Client, value: &str) {
+    let response = client
+        .put(format!("{}/api/admin/settings", BASE_URL))
+        .json(&json!({
+            "key": "template_dynamic_hosts_enabled",
+            "value": value
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 async fn add_blacklist_entry(client: &reqwest::Client, destination: &str, match_type: &str) {
     let response = client
         .post(format!("{}/api/admin/blacklist", BASE_URL))
@@ -1047,7 +1074,7 @@ async fn test_template_utility_functions_end_to_end() {
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
-            "destination_url": "{% if randrange(100) < 50 %}https://a.example/path{% else %}https://b.example/path{% endif %}?date={{ 0 | dateformat(format='short') }}&bucket={{ randrange(1) }}&now={{ now() | datetimeformat(format='unix') }}",
+            "destination_url": "https://example.com/path{% if randrange(100) < 50 %}-a{% else %}-b{% endif %}?date={{ 0 | dateformat(format='short') }}&bucket={{ randrange(1) }}&now={{ now() | datetimeformat(format='unix') }}",
             "is_template": true,
             "redirect_type": "307"
         }))
@@ -1075,8 +1102,8 @@ async fn test_template_utility_functions_end_to_end() {
         .to_str()
         .unwrap();
     assert!(
-        location.starts_with("https://a.example/path?")
-            || location.starts_with("https://b.example/path?")
+        location.starts_with("https://example.com/path-a?")
+            || location.starts_with("https://example.com/path-b?")
     );
     assert!(location.contains("date=1970-01-01&bucket=0&now="));
     let timestamp = location.rsplit('=').next().unwrap().parse::<i64>().unwrap();
@@ -1198,6 +1225,8 @@ async fn test_template_link_rejects_invalid_configuration() {
 async fn test_template_redirect_failures_do_not_record_clicks() {
     let auth_client = authenticated_client();
     let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
@@ -1248,6 +1277,7 @@ async fn test_template_redirect_failures_do_not_record_clicks() {
         .await
         .unwrap();
     assert_eq!(persisted["click_count"], 0);
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
 }
 
 #[tokio::test]
@@ -1258,7 +1288,7 @@ async fn test_template_resource_limits_do_not_redirect_or_record_clicks() {
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
             "destination_url": format!(
-                "{{% for item in '{}' %}}{{% set value = item %}}{{% endfor %}}https://example.com",
+                "https://example.com/{{% for item in '{}' %}}{{% set value = item %}}{{% endfor %}}",
                 "x".repeat(3000)
             ),
             "is_template": true,
@@ -1309,6 +1339,8 @@ async fn test_template_resource_limits_do_not_redirect_or_record_clicks() {
 async fn test_template_redirect_checks_rendered_domain_blacklist() {
     let auth_client = authenticated_client();
     let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
     let blocked_domain = format!("{}.example.net", unique_short_code("template-block"));
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
@@ -1397,6 +1429,7 @@ async fn test_template_redirect_checks_rendered_domain_blacklist() {
             .unwrap();
         assert_eq!(delete_response.status(), StatusCode::OK);
     }
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
 }
 
 #[tokio::test]
@@ -1523,6 +1556,8 @@ async fn test_template_exact_blacklist_applies_after_forwarded_query_params() {
 async fn test_device_destination_templates_and_mode_transition_validation() {
     let auth_client = authenticated_client();
     let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
@@ -1572,4 +1607,5 @@ async fn test_device_destination_templates_and_mode_transition_validation() {
         .await
         .unwrap();
     assert_eq!(invalid_transition.status(), StatusCode::BAD_REQUEST);
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
 }

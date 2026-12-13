@@ -187,34 +187,6 @@ impl BlacklistRepository {
 
         Ok(false)
     }
-
-    /// Check a final template redirect destination using one indexed exact/domain lookup.
-    pub async fn is_final_destination_blacklisted(
-        &self,
-        db: &D1Database,
-        destination: &str,
-    ) -> Result<bool> {
-        let normalized =
-            normalize_url_for_blacklist(destination).map_err(worker::Error::RustError)?;
-        let parsed = url::Url::parse(destination)
-            .map_err(|error| worker::Error::RustError(error.to_string()))?;
-        let hostname = parsed
-            .host_str()
-            .unwrap_or_default()
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
-        let result = db
-            .prepare(
-                "SELECT 1 FROM destination_blacklist
-                 WHERE (match_type = 'exact' AND destination = ?1)
-                    OR (match_type = 'domain' AND (?2 = destination OR ?2 LIKE '%.' || destination))
-                 LIMIT 1",
-            )
-            .bind(&[normalized.into(), hostname.into()])?
-            .first::<serde_json::Value>(None)
-            .await?;
-        Ok(result.is_some())
-    }
 }
 
 impl Default for BlacklistRepository {

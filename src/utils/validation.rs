@@ -1,5 +1,6 @@
 use crate::utils::short_code::MAX_SHORT_CODE_LENGTH;
 use crate::utils::template::validate_redirect_template;
+use crate::utils::template_policy::validate_template_host_policy;
 use url::Url;
 
 /// Reserved short codes that cannot be used (prevent conflicts with routes)
@@ -109,6 +110,25 @@ pub fn validate_destination(destination: &str, is_template: bool) -> Result<Stri
     } else {
         validate_url(destination)
     }
+}
+
+/// Validate a destination and apply the instance's fixed-origin policy to templates.
+///
+/// Static destinations are intentionally unaffected by the template host policy.
+///
+/// # Errors
+///
+/// Returns an error when the destination is invalid or violates the template host policy.
+pub fn validate_destination_with_template_policy(
+    destination: &str,
+    is_template: bool,
+    dynamic_hosts_enabled: bool,
+) -> Result<String, String> {
+    let validated = validate_destination(destination, is_template)?;
+    if is_template {
+        validate_template_host_policy(&validated, dynamic_hosts_enabled)?;
+    }
+    Ok(validated)
 }
 
 /// Validate a custom short code

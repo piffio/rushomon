@@ -5,7 +5,7 @@ use crate::models::link::{CreateLinkRequest, Link, LinkStatus};
 use crate::repositories::{CustomDomainRepository, OrgRepository};
 use crate::services::{LinkService, SettingsService};
 use crate::utils::validate_and_normalize_tags;
-use crate::utils::{now_timestamp, validate_destination, validate_short_code};
+use crate::utils::{now_timestamp, validate_destination_with_template_policy, validate_short_code};
 use worker::d1::D1Database;
 use worker::{Request, Response, Result, RouteContext, console_log};
 
@@ -129,7 +129,23 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         return Response::error("Template links require a Pro plan or above.", 403);
     }
 
-    let destination_url = match validate_destination(&body.destination_url, body.is_template) {
+    let dynamic_hosts_enabled = if body.is_template {
+        match SettingsService::new()
+            .template_dynamic_hosts_enabled(&db)
+            .await
+        {
+            Ok(enabled) => enabled,
+            Err(e) => return Err(e),
+        }
+    } else {
+        false
+    };
+
+    let destination_url = match validate_destination_with_template_policy(
+        &body.destination_url,
+        body.is_template,
+        dynamic_hosts_enabled,
+    ) {
         Ok(url) => url,
         Err(e) => {
             return Response::error(format!("Invalid destination URL: {e}"), 400);
@@ -151,7 +167,13 @@ pub async fn handle_create_link(mut req: Request, ctx: RouteContext<()>) -> Resu
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(|value| validate_destination(value, body.is_template))
+            .map(|value| {
+                validate_destination_with_template_policy(
+                    value,
+                    body.is_template,
+                    dynamic_hosts_enabled,
+                )
+            })
             .transpose()
     };
     let ios_url = match validate_device_url(&body.ios_url) {

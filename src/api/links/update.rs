@@ -1,9 +1,9 @@
 use crate::auth;
 use crate::models::link::UpdateLinkRequest;
 use crate::repositories::BlacklistRepository;
-use crate::services::LinkService;
+use crate::services::{LinkService, SettingsService};
 use crate::utils::validate_and_normalize_tags;
-use crate::utils::{now_timestamp, validate_destination};
+use crate::utils::{now_timestamp, validate_destination_with_template_policy};
 use serde_json::json;
 use worker::d1::D1Database;
 use worker::{Request, Response, Result, RouteContext};
@@ -117,11 +117,23 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         ));
     }
 
+    let dynamic_hosts_enabled = if final_is_template {
+        SettingsService::new()
+            .template_dynamic_hosts_enabled(&db)
+            .await?
+    } else {
+        false
+    };
+
     let final_destination = update_req
         .destination_url
         .as_deref()
         .unwrap_or(&existing_link.destination_url);
-    let normalized_destination = match validate_destination(final_destination, final_is_template) {
+    let normalized_destination = match validate_destination_with_template_policy(
+        final_destination,
+        final_is_template,
+        dynamic_hosts_enabled,
+    ) {
         Ok(value) => value,
         Err(error) => {
             return Ok(json_error(
@@ -155,7 +167,11 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         ("desktop", final_desktop_url),
     ] {
         if let Some(destination) = destination
-            && let Err(error) = validate_destination(destination, final_is_template)
+            && let Err(error) = validate_destination_with_template_policy(
+                destination,
+                final_is_template,
+                dynamic_hosts_enabled,
+            )
         {
             return Ok(json_error(&format!("Invalid {label} URL: {error}"), 400));
         }
@@ -167,7 +183,11 @@ pub async fn handle_update_link(mut req: Request, ctx: RouteContext<()>) -> Resu
         ("desktop", &mut update_req.desktop_url),
     ] {
         if let Some(value) = destination {
-            *value = match validate_destination(value, final_is_template) {
+            *value = match validate_destination_with_template_policy(
+                value,
+                final_is_template,
+                dynamic_hosts_enabled,
+            ) {
                 Ok(value) => value,
                 Err(error) => {
                     return Ok(json_error(&format!("Invalid {label} URL: {error}"), 400));

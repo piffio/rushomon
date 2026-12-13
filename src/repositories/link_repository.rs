@@ -13,7 +13,7 @@ use crate::models::{
     link::{LinkStatus, UtmParams},
 };
 use crate::repositories::OrgRepository;
-use crate::utils::now_timestamp;
+use crate::utils::{normalize_url_for_blacklist, now_timestamp};
 use serde::Serializer;
 use std::fmt::Write as _;
 use wasm_bindgen::JsValue;
@@ -52,6 +52,14 @@ pub struct DashboardStats {
     pub total_links: i64,
     pub active_links: i64,
     pub total_clicks: i64,
+}
+
+/// Policy inputs needed for a template redirect, loaded in one D1 roundtrip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateRedirectPolicy {
+    pub tier: String,
+    pub dynamic_hosts_enabled: bool,
+    pub blacklisted: bool,
 }
 
 /// Link with admin-only fields (creator email, org name)
@@ -98,6 +106,75 @@ pub struct LinkRepository;
 impl LinkRepository {
     pub const fn new() -> Self {
         Self
+    }
+
+    /// Load template redirect policy state for a link in one indexed query.
+    ///
+    /// The query combines the link's billing tier, the instance dynamic-host
+    /// setting, and exact/domain blacklist predicates for the final mutated
+    /// destination. Missing rows are treated as fail-closed by the caller.
+    pub async fn get_template_redirect_policy(
+        &self,
+        db: &D1Database,
+        link_id: &str,
+        final_destination: &str,
+    ) -> Result<Option<TemplateRedirectPolicy>> {
+        let normalized_destination = normalize_url_for_blacklist(final_destination)
+            .map_err(|e| worker::Error::RustError(format!("Failed to normalize URL: {e}")))?;
+        let parsed = url::Url::parse(final_destination)
+            .map_err(|e| worker::Error::RustError(format!("Failed to parse final URL: {e}")))?;
+        let hostname = parsed
+            .host_str()
+            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+            .filter(|host| !host.is_empty())
+            .ok_or_else(|| worker::Error::RustError("No hostname in URL".to_string()))?;
+
+        let stmt = db.prepare(
+            "SELECT ba.tier AS tier,
+                    COALESCE((SELECT value FROM settings WHERE key = 'template_dynamic_hosts_enabled' LIMIT 1), 'false') AS template_dynamic_hosts_enabled,
+                    EXISTS(
+                        SELECT 1 FROM destination_blacklist
+                        WHERE (match_type = 'exact' AND destination = ?2)
+                           OR (match_type = 'domain' AND (?3 = destination OR ?3 LIKE '%.' || destination))
+                    ) AS blacklisted
+             FROM links l
+             JOIN organizations o ON o.id = l.org_id
+             JOIN billing_accounts ba ON ba.id = o.billing_account_id
+             WHERE l.id = ?1
+             LIMIT 1",
+        );
+        let row: Option<serde_json::Value> = stmt
+            .bind(&[
+                link_id.into(),
+                normalized_destination.into(),
+                hostname.into(),
+            ])?
+            .first(None)
+            .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let tier = row
+            .get("tier")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let dynamic_hosts_enabled = row
+            .get("template_dynamic_hosts_enabled")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value == "true");
+        let blacklisted = row.get("blacklisted").is_some_and(|value| {
+            value.as_bool().unwrap_or(false)
+                || value.as_i64().is_some_and(|number| number != 0)
+                || value.as_f64().is_some_and(|number| number != 0.0)
+        });
+
+        Ok(Some(TemplateRedirectPolicy {
+            tier,
+            dynamic_hosts_enabled,
+            blacklisted,
+        }))
     }
 
     // ─── User-facing CRUD ────────────────────────────────────────────────────
