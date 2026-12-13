@@ -188,8 +188,8 @@ impl BlacklistRepository {
         Ok(false)
     }
 
-    /// Check a rendered template destination using one indexed exact/domain lookup.
-    pub async fn is_rendered_destination_blacklisted(
+    /// Check a final template redirect destination using one indexed exact/domain lookup.
+    pub async fn is_final_destination_blacklisted(
         &self,
         db: &D1Database,
         destination: &str,

@@ -202,18 +202,6 @@ pub async fn handle_redirect(
             return template_failure(not_found_url);
         };
         rendered_destination = destination;
-
-        let Ok(db) = ctx.env.get_binding::<D1Database>("rushomon") else {
-            log_template_failure(&mapping.link_id, "blacklist_unavailable");
-            return template_failure(not_found_url);
-        };
-        let blacklist_result = BlacklistRepository::new()
-            .is_rendered_destination_blacklisted(&db, &rendered_destination)
-            .await;
-        if let Err(category) = template_blacklist_decision(&blacklist_result) {
-            log_template_failure(&mapping.link_id, category);
-            return template_failure(not_found_url);
-        }
         rendered_destination.as_str()
     } else {
         effective_destination
@@ -262,6 +250,20 @@ pub async fn handle_redirect(
             }
         }
     } // end !is_mailto
+
+    if mapping.is_template {
+        let Ok(db) = ctx.env.get_binding::<D1Database>("rushomon") else {
+            log_template_failure(&mapping.link_id, "blacklist_unavailable");
+            return template_failure(not_found_url);
+        };
+        let blacklist_result = BlacklistRepository::new()
+            .is_final_destination_blacklisted(&db, destination_url.as_str())
+            .await;
+        if let Err(category) = template_blacklist_decision(&blacklist_result) {
+            log_template_failure(&mapping.link_id, category);
+            return template_failure(not_found_url);
+        }
+    }
 
     let response = if is_mailto {
         // Serve an HTML interstitial that opens the visitor's mail client. A

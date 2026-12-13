@@ -53,8 +53,9 @@ intentionally unavailable. Missing values render as empty strings. Use the
 `default` filter when an explicit fallback makes the template clearer.
 
 Always apply `urlencode` to request values used in a URL path or query value.
-Rushomon validates the rendered result as an absolute HTTP or HTTPS URL before
-redirecting and applies blacklist rules to the rendered destination.
+Rushomon validates the rendered result as an absolute HTTP or HTTPS URL,
+applies configured UTM parameters and forwarded visitor query parameters, and
+then applies blacklist rules to the final redirect URL.
 
 ## Supported subset
 

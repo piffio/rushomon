@@ -4,6 +4,49 @@ use serde_json::json;
 mod common;
 use common::*;
 
+async fn add_blacklist_entry(client: &reqwest::Client, destination: &str, match_type: &str) {
+    let response = client
+        .post(format!("{}/api/admin/blacklist", BASE_URL))
+        .json(&json!({
+            "destination": destination,
+            "match_type": match_type,
+            "reason": "Template final-url blacklist integration test"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn remove_blacklist_entries(client: &reqwest::Client, destination: &str, match_type: &str) {
+    let entries: serde_json::Value = client
+        .get(format!("{}/api/admin/blacklist", BASE_URL))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    if let Some(entries) = entries.as_array() {
+        for entry in entries {
+            if entry["destination"].as_str() == Some(destination)
+                && entry["match_type"].as_str() == Some(match_type)
+            {
+                let response = client
+                    .delete(format!(
+                        "{}/api/admin/blacklist/{}",
+                        BASE_URL,
+                        entry["id"].as_str().unwrap()
+                    ))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_redirect_with_301() {
     let short_code = create_link_and_get_code("https://example.com/destination").await;
@@ -1272,7 +1315,10 @@ async fn test_template_redirect_checks_rendered_domain_blacklist() {
         .json(&json!({
             "destination_url": "https://{{ request.query.host }}/landing",
             "is_template": true,
-            "redirect_type": "307"
+            "redirect_type": "307",
+            "utm_params": {
+                "utm_source": "domain-check"
+            }
         }))
         .send()
         .await
@@ -1351,6 +1397,126 @@ async fn test_template_redirect_checks_rendered_domain_blacklist() {
             .unwrap();
         assert_eq!(delete_response.status(), StatusCode::OK);
     }
+}
+
+#[tokio::test]
+async fn test_template_exact_blacklist_applies_after_utm_params() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let unique_host = format!("utm-final-{}.example.net", unique_short_code("blk"));
+    let template_source = format!("https://{unique_host}/campaign");
+    let final_url = format!("{template_source}?utm_source=newsletter");
+
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": template_source,
+            "is_template": true,
+            "redirect_type": "307",
+            "utm_params": {
+                "utm_source": "newsletter"
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    add_blacklist_entry(&auth_client, &final_url, "exact").await;
+
+    let blocked_response = public_client
+        .get(format!("{}/{}", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_response.status(), StatusCode::FOUND);
+    assert!(
+        blocked_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+
+    remove_blacklist_entries(&auth_client, &final_url, "exact").await;
+}
+
+#[tokio::test]
+async fn test_template_exact_blacklist_applies_after_forwarded_query_params() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let unique_host = format!("forward-final-{}.example.net", unique_short_code("blk"));
+    let template_source = format!("https://{unique_host}/landing");
+    let bad_final_url = format!("{template_source}?ref=bad");
+
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": template_source,
+            "is_template": true,
+            "redirect_type": "307",
+            "forward_query_params": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    add_blacklist_entry(&auth_client, &bad_final_url, "exact").await;
+
+    let allowed_response = public_client
+        .get(format!("{}/{}?ref=other", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed_response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        allowed_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        format!("{template_source}?ref=other")
+    );
+
+    let blocked_response = public_client
+        .get(format!("{}/{}?ref=bad", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_response.status(), StatusCode::FOUND);
+    assert!(
+        blocked_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    remove_blacklist_entries(&auth_client, &bad_final_url, "exact").await;
 }
 
 #[tokio::test]
