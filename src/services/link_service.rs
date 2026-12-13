@@ -270,6 +270,8 @@ impl LinkService {
             .await?
             .ok_or_else(|| AppError::NotFound("Link not found".to_string()))?;
 
+        let update_utm_params = utm_params.is_some();
+
         // Convert UTM params to JSON string if provided
         let utm_string: Option<Option<String>> =
             utm_params.map(|u| u.map(|p| p.to_json_string().unwrap_or_default()));
@@ -311,38 +313,12 @@ impl LinkService {
             || android_url.is_some()
             || desktop_url.is_some()
             || redirect_type.is_some()
-            || expires_at.is_some();
+            || expires_at.is_some()
+            || update_utm_params
+            || forward_query_params.is_some();
 
         if needs_kv_sync {
-            // Only sync to KV if the link is active
-            if updated.status == LinkStatus::Active {
-                // Get org default for forward_query_params if needed
-                let org_repo = crate::repositories::OrgRepository::new();
-                let resolved_forward = if updated.forward_query_params.is_none() {
-                    org_repo
-                        .get_forward_query_params(db, org_id)
-                        .await
-                        .unwrap_or(false)
-                } else {
-                    updated.forward_query_params.unwrap_or(false)
-                };
-
-                // Update KV with new mapping
-                let mapping = updated.to_mapping(resolved_forward);
-                crate::kv::store_link_mapping(kv, org_id, &updated.short_code, &mapping).await?;
-                crate::kv::sync_custom_domain_kv(
-                    kv,
-                    db,
-                    org_id,
-                    &updated.short_code,
-                    Some(&mapping),
-                )
-                .await?;
-            } else {
-                // Link is not active, ensure it's removed from KV
-                crate::kv::delete_link_mapping(kv, org_id, &updated.short_code).await?;
-                crate::kv::sync_custom_domain_kv(kv, db, org_id, &updated.short_code, None).await?;
-            }
+            repo.sync_kv_from_link(db, kv, &updated).await?;
         }
 
         // Update tags if provided
@@ -378,8 +354,7 @@ impl LinkService {
         repo.hard_delete(db, link_id, org_id).await?;
 
         // Delete from KV
-        crate::kv::delete_link_mapping(kv, org_id, &link.short_code).await?;
-        crate::kv::sync_custom_domain_kv(kv, db, org_id, &link.short_code, None).await?;
+        crate::kv::delete_link_mapping_everywhere(db, kv, org_id, &link.short_code).await?;
 
         Ok(())
     }
@@ -457,26 +432,9 @@ impl LinkService {
             .await?;
 
         // Sync KV based on new status
-        if status == LinkStatus::Active {
-            // Re-enable in KV by storing the mapping
-            let mapping = crate::models::LinkMapping {
-                destination_url: link.destination_url.clone(),
-                is_template: link.is_template,
-                link_id: link.id.clone(),
-                expires_at: link.expires_at,
-                status: crate::models::link::LinkStatus::Active,
-                forward_query_params: link.forward_query_params.unwrap_or(false),
-                utm_params: link.utm_params.clone(),
-                redirect_type: link.redirect_type.clone(),
-                ios_url: link.ios_url.clone(),
-                android_url: link.android_url.clone(),
-                desktop_url: link.desktop_url.clone(),
-            };
-            crate::kv::store_link_mapping(kv, &link.org_id, &link.short_code, &mapping).await?;
-        } else {
-            // Disable in KV
-            crate::kv::delete_link_mapping(kv, &link.org_id, &link.short_code).await?;
-        }
+        let mut sync_link = link;
+        sync_link.status = status;
+        repo.sync_kv_from_link(db, kv, &sync_link).await?;
 
         // Resolve any pending reports for this link (system resolution on status change)
         let report_service = crate::services::ReportService::new();
@@ -512,7 +470,7 @@ impl LinkService {
         repo.hard_delete(db, link_id, &link.org_id).await?;
 
         // Delete from KV
-        crate::kv::delete_link_mapping(kv, &link.org_id, &link.short_code).await?;
+        crate::kv::delete_link_mapping_everywhere(db, kv, &link.org_id, &link.short_code).await?;
 
         Ok(())
     }
@@ -591,7 +549,6 @@ impl LinkService {
         org_id: &str,
     ) -> Result<(), AppError> {
         let repo = LinkRepository::new();
-        let org_repo = crate::repositories::OrgRepository::new();
 
         // Create link in D1
         repo.create(db, link).await?;
@@ -601,22 +558,8 @@ impl LinkService {
             repo.set_tags(db, &link.id, org_id, tags).await?;
         }
 
-        // Resolve forward_query_params from org default if not set on link
-        let resolved_forward = if link.forward_query_params.is_none() {
-            org_repo
-                .get_forward_query_params(db, org_id)
-                .await
-                .unwrap_or(false)
-        } else {
-            link.forward_query_params.unwrap_or(false)
-        };
-
-        // Store in KV (default domain — bare short_code)
-        let mapping = link.to_mapping(resolved_forward);
-        crate::kv::store_link_mapping(kv, org_id, &link.short_code, &mapping).await?;
-
-        // Dual-write for any active custom domains on this org
-        crate::kv::sync_custom_domain_kv(kv, db, org_id, &link.short_code, Some(&mapping)).await?;
+        // Store in KV (default domain and active custom domains)
+        repo.sync_kv_from_link(db, kv, link).await?;
 
         Ok(())
     }
@@ -635,51 +578,7 @@ impl LinkService {
             .await?
             .ok_or_else(|| AppError::NotFound("Link not found".to_string()))?;
 
-        match link.status.as_str() {
-            "active" => {
-                let link_model = crate::models::Link {
-                    id: link.id.clone(),
-                    org_id: link.org_id.clone(),
-                    short_code: link.short_code.clone(),
-                    destination_url: link.destination_url.clone(),
-                    is_template: link.is_template,
-                    title: link.title.clone(),
-                    created_by: link.created_by.clone(),
-                    created_at: link.created_at,
-                    updated_at: link.updated_at,
-                    expires_at: link.expires_at,
-                    status: crate::models::link::LinkStatus::Active,
-                    click_count: link.click_count,
-                    tags: link.tags,
-                    utm_params: link.utm_params,
-                    forward_query_params: link.forward_query_params,
-                    redirect_type: link.redirect_type.clone(),
-                    ios_url: link.ios_url.clone(),
-                    android_url: link.android_url.clone(),
-                    desktop_url: link.desktop_url.clone(),
-                    custom_domain: link.custom_domain.clone(),
-                };
-                let org_repo = crate::repositories::OrgRepository::new();
-                let resolved_forward = if let Some(forward) = link.forward_query_params {
-                    forward
-                } else {
-                    org_repo
-                        .get_forward_query_params(db, &link.org_id)
-                        .await
-                        .unwrap_or(false)
-                };
-                let mapping = link_model.to_mapping(resolved_forward);
-                crate::kv::store_link_mapping(kv, &link.org_id, &link.short_code, &mapping).await?;
-            }
-            "blocked" | "disabled" => {
-                crate::kv::delete_link_mapping(kv, &link.org_id, &link.short_code).await?;
-            }
-            _ => {
-                return Err(AppError::BadRequest(
-                    "Cannot sync link with unknown status".to_string(),
-                ));
-            }
-        }
+        repo.sync_kv_from_link(db, kv, &link).await?;
 
         Ok(())
     }

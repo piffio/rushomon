@@ -1,7 +1,7 @@
 /// KV sync helpers for custom domain dual-write
 ///
 /// When a link is created, updated, or deleted, we must also update KV
-/// for every active custom domain on the same org, using the key format:
+/// for the custom domains on the same org, using the key format:
 ///   `{hostname}:{short_code}`
 use crate::models::LinkMapping;
 use crate::repositories::CustomDomainRepository;
@@ -21,20 +21,41 @@ pub async fn sync_custom_domain_kv(
     mapping: Option<&LinkMapping>,
 ) -> Result<()> {
     let repo = CustomDomainRepository::new();
-    let active_domains = repo.get_active_for_org(db, org_id).await?;
+    let domains = if mapping.is_some() {
+        repo.get_active_for_org(db, org_id).await?
+    } else {
+        repo.get_by_org(db, org_id).await?
+    };
 
-    for domain in &active_domains {
-        match mapping {
+    let mut first_error = None;
+    for domain in &domains {
+        let result = match mapping {
             Some(m) => {
                 super::links::store_link_mapping_for_domain(kv, &domain.hostname, short_code, m)
-                    .await?;
+                    .await
             }
             None => {
-                super::links::delete_link_mapping_for_domain(kv, &domain.hostname, short_code)
-                    .await?;
+                super::links::delete_link_mapping_for_domain(kv, &domain.hostname, short_code).await
             }
+        };
+        if let Err(error) = result
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
     }
 
-    Ok(())
+    first_error.map_or_else(|| Ok(()), Err)
+}
+
+pub async fn delete_link_mapping_everywhere(
+    db: &D1Database,
+    kv: &KvStore,
+    org_id: &str,
+    short_code: &str,
+) -> Result<()> {
+    let bare_result = super::links::delete_link_mapping(kv, org_id, short_code).await;
+    let domain_result = sync_custom_domain_kv(kv, db, org_id, short_code, None).await;
+    bare_result?;
+    domain_result
 }

@@ -965,13 +965,49 @@ impl LinkRepository {
     ) -> Result<()> {
         use crate::kv;
         match link.status {
-            LinkStatus::Blocked => {
-                kv::delete_link_mapping(kv_store, &link.org_id, &link.short_code).await
-            }
-            LinkStatus::Active | LinkStatus::Disabled => {
+            LinkStatus::Active => {
                 let resolved_forward = self.resolved_forward_for_link(db, link).await;
                 let mapping = link.to_mapping(resolved_forward);
-                kv::update_link_mapping(kv_store, &link.short_code, &mapping).await
+                kv::update_link_mapping(kv_store, &link.short_code, &mapping).await?;
+                kv::sync_custom_domain_kv(
+                    kv_store,
+                    db,
+                    &link.org_id,
+                    &link.short_code,
+                    Some(&mapping),
+                )
+                .await
+            }
+            LinkStatus::Disabled | LinkStatus::Blocked => {
+                kv::delete_link_mapping_everywhere(db, kv_store, &link.org_id, &link.short_code)
+                    .await
+            }
+        }
+    }
+
+    pub async fn sync_domain_kv_from_link(
+        &self,
+        db: &D1Database,
+        kv_store: &worker::kv::KvStore,
+        link: &Link,
+        hostname: &str,
+    ) -> Result<()> {
+        use crate::kv;
+        match link.status {
+            LinkStatus::Active => {
+                let resolved_forward = self.resolved_forward_for_link(db, link).await;
+                let mapping = link.to_mapping(resolved_forward);
+                kv::links::store_link_mapping_for_domain(
+                    kv_store,
+                    hostname,
+                    &link.short_code,
+                    &mapping,
+                )
+                .await
+            }
+            LinkStatus::Disabled | LinkStatus::Blocked => {
+                kv::links::delete_link_mapping_for_domain(kv_store, hostname, &link.short_code)
+                    .await
             }
         }
     }

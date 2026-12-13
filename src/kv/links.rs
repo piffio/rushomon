@@ -52,18 +52,6 @@ pub async fn delete_link_mapping_for_domain(
     Ok(())
 }
 
-/// Store a link mapping in KV
-pub async fn store_link_mapping(
-    kv: &KvStore,
-    org_id: &str,
-    short_code: &str,
-    mapping: &LinkMapping,
-) -> Result<()> {
-    let key = make_key(org_id, short_code);
-    kv.put(&key, mapping)?.execute().await?;
-    Ok(())
-}
-
 /// Get a link mapping from KV
 pub async fn get_link_mapping(kv: &KvStore, short_code: &str) -> Result<Option<LinkMapping>> {
     // Note: For global namespace, we don't need org_id

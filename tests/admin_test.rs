@@ -4,60 +4,6 @@ use serde_json::json;
 mod common;
 use common::*;
 
-async fn create_mock_oauth_user_client() -> reqwest::Client {
-    let client = test_client();
-    let authorize_response = client
-        .get(format!("{}/api/auth/github", BASE_URL))
-        .send()
-        .await
-        .unwrap();
-    assert!(authorize_response.status().is_redirection());
-    let authorize_url = authorize_response
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|value| value.to_str().ok())
-        .expect("OAuth authorize response should include a location");
-    let state = url::Url::parse(authorize_url)
-        .ok()
-        .and_then(|url| {
-            url.query_pairs()
-                .find(|(key, _)| key == "state")
-                .map(|(_, value)| value.into_owned())
-        })
-        .expect("OAuth authorize URL should include a state");
-    let code = format!("mock-gh-code-{state}");
-    let callback_url = format!(
-        "{}/api/auth/callback?code={}&state={}",
-        BASE_URL,
-        urlencoding::encode(&code),
-        urlencoding::encode(&state)
-    );
-    let callback_response = client.get(callback_url).send().await.unwrap();
-    assert!(callback_response.status().is_redirection());
-    let access_cookie = callback_response
-        .headers()
-        .get_all(reqwest::header::SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find(|value| value.starts_with("rushomon_access="))
-        .expect("OAuth callback should set an access cookie");
-    let token = access_cookie
-        .trim_start_matches("rushomon_access=")
-        .split(';')
-        .next()
-        .unwrap();
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(
-        reqwest::header::COOKIE,
-        format!("rushomon_access={token}").parse().unwrap(),
-    );
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .default_headers(headers)
-        .build()
-        .unwrap()
-}
-
 #[tokio::test]
 async fn test_admin_list_users_requires_auth() {
     let client = test_client();

@@ -273,7 +273,7 @@ async fn inner_delete_user(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     let user_links = repo.get_links_by_creator(&db, &target_user_id).await?;
     let kv = ctx.kv("URL_MAPPINGS")?;
     for link in &user_links {
-        kv::delete_link_mapping(&kv, &link.org_id, &link.short_code).await?;
+        kv::delete_link_mapping_everywhere(&db, &kv, &link.org_id, &link.short_code).await?;
     }
 
     let (user_count, links_count, analytics_count) = AdminService::new()

@@ -175,7 +175,7 @@ async fn sync_kv_for_domain(
     org_id: &str,
     hostname: &str,
 ) -> Result<(), AppError> {
-    use crate::repositories::OrgRepository;
+    use crate::repositories::{LinkRepository, OrgRepository};
 
     let org_repo = OrgRepository::new();
     let links = org_repo
@@ -184,18 +184,13 @@ async fn sync_kv_for_domain(
         .map_err(AppError::from)?;
 
     let kv = ctx.kv("URL_MAPPINGS")?;
+    let link_repo = LinkRepository::new();
 
     for link in links {
-        if link.status == crate::models::link::LinkStatus::Active {
-            let resolved_forward = link.forward_query_params.unwrap_or(false);
-            let mapping = link.to_mapping(resolved_forward);
-            let key = format!("{}:{}", hostname, link.short_code);
-            kv.put(&key, &mapping)
-                .map_err(|e| AppError::Internal(e.to_string()))?
-                .execute()
-                .await
-                .map_err(|e| AppError::Internal(e.to_string()))?;
-        }
+        link_repo
+            .sync_domain_kv_from_link(db, &kv, &link, hostname)
+            .await
+            .map_err(AppError::from)?;
     }
 
     Ok(())
