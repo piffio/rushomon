@@ -1,6 +1,6 @@
 use crate::kv;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
-use crate::models::{AnalyticsEvent, link::LinkStatus};
+use crate::models::{AnalyticsEvent, Tier, link::LinkStatus};
 use crate::repositories::{CustomDomainRepository, LinkRepository, TemplateRedirectPolicy};
 use crate::utils::device::{DeviceType, detect_device};
 use crate::utils::{
@@ -409,6 +409,12 @@ fn template_policy_decision(
         return Err("policy_unavailable");
     };
 
+    if !matches!(
+        Tier::from_str_value(&policy.tier),
+        Some(Tier::Pro | Tier::Business | Tier::Unlimited)
+    ) {
+        return Err("tier");
+    }
     if policy.blacklisted {
         return Err("blacklisted");
     }
@@ -425,8 +431,16 @@ mod tests {
     use worker::Url;
 
     fn policy(dynamic_hosts_enabled: bool, blacklisted: bool) -> TemplateRedirectPolicy {
+        policy_with_tier("pro", dynamic_hosts_enabled, blacklisted)
+    }
+
+    fn policy_with_tier(
+        tier: &str,
+        dynamic_hosts_enabled: bool,
+        blacklisted: bool,
+    ) -> TemplateRedirectPolicy {
         TemplateRedirectPolicy {
-            tier: "pro".to_string(),
+            tier: tier.to_string(),
             dynamic_hosts_enabled,
             blacklisted,
         }
@@ -447,6 +461,32 @@ mod tests {
             ),
             Err("policy_unavailable")
         );
+    }
+
+    #[test]
+    fn template_policy_rejects_tiers_below_pro() {
+        let final_url = Url::parse("https://example.com/").unwrap();
+        for tier in ["free", "", "unknown"] {
+            assert_eq!(
+                template_policy_decision(
+                    &Ok(Some(policy_with_tier(tier, false, false))),
+                    "https://example.com/",
+                    &final_url
+                ),
+                Err("tier")
+            );
+        }
+
+        for tier in ["pro", "business", "unlimited"] {
+            assert_eq!(
+                template_policy_decision(
+                    &Ok(Some(policy_with_tier(tier, false, false))),
+                    "https://example.com/",
+                    &final_url
+                ),
+                Ok(())
+            );
+        }
     }
 
     #[test]
