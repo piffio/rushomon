@@ -1,5 +1,8 @@
 use crate::utils::device::{DeviceType, detect_device};
-use minijinja::{Environment, UndefinedBehavior, value::Serde};
+use minijinja::machinery::{Instruction, Instructions, ast, get_compiled_template, parse};
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::ValueKind;
+use minijinja::{Environment, Template, UndefinedBehavior, value::Serde};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,6 +16,27 @@ pub const MAX_TEMPLATE_SOURCE_BYTES: usize = 4 * 1024;
 pub const MAX_RENDERED_URL_BYTES: usize = 8 * 1024;
 pub const TEMPLATE_FUEL: u64 = 10_000;
 const TEMPLATE_RECURSION_LIMIT: usize = 32;
+const ALLOWED_TEMPLATE_FILTERS: &[&str] = &[
+    "default",
+    "urlencode",
+    "lower",
+    "upper",
+    "trim",
+    "int",
+    "float",
+    "string",
+    "bool",
+    "round",
+    "length",
+    "join",
+    "first",
+    "random",
+    "dateformat",
+    "timeformat",
+    "datetimeformat",
+];
+const ALLOWED_TEMPLATE_TESTS: &[&str] = &["defined", "undefined", "none"];
+const ALLOWED_TEMPLATE_FUNCTIONS: &[&str] = &["now", "randrange"];
 const ALLOWED_HEADERS: &[&str] = &[
     "accept",
     "accept-language",
@@ -30,6 +54,7 @@ const ALLOWED_HEADERS: &[&str] = &[
 pub enum TemplateError {
     SourceTooLong,
     InvalidSyntax,
+    UnsupportedFeature,
     RenderFailed,
     OutputTooLong,
     InvalidRequest,
@@ -40,6 +65,9 @@ impl fmt::Display for TemplateError {
         let message = match self {
             Self::SourceTooLong => "Template must be 4096 bytes or less",
             Self::InvalidSyntax => "Invalid template syntax",
+            Self::UnsupportedFeature => {
+                "Template uses unsupported syntax, filters, functions, tests, or method/object calls"
+            }
             Self::RenderFailed => "Template could not be rendered",
             Self::OutputTooLong => "Rendered URL exceeds 8192 bytes",
             Self::InvalidRequest => "Request context is unavailable",
@@ -155,13 +183,16 @@ impl TemplateContext {
 ///
 /// # Errors
 ///
-/// Returns `TemplateError::SourceTooLong` or `TemplateError::InvalidSyntax`.
+/// Returns `TemplateError::SourceTooLong`, `TemplateError::InvalidSyntax`, or
+/// `TemplateError::UnsupportedFeature`.
 pub fn validate_redirect_template(source: &str) -> Result<(), TemplateError> {
     validate_source_length(source)?;
-    template_environment()
+    validate_template_syntax(source)?;
+    let environment = template_environment();
+    let template = environment
         .template_from_str(source)
-        .map(|_| ())
-        .map_err(|_| TemplateError::InvalidSyntax)
+        .map_err(|_| TemplateError::InvalidSyntax)?;
+    validate_compiled_template(&template)
 }
 
 /// Render a redirect template into a capped output buffer.
@@ -174,10 +205,12 @@ pub fn render_redirect_template(
     context: &TemplateContext,
 ) -> Result<String, TemplateError> {
     validate_source_length(source)?;
+    validate_template_syntax(source)?;
     let environment = template_environment();
     let template = environment
         .template_from_str(source)
         .map_err(|_| TemplateError::InvalidSyntax)?;
+    validate_compiled_template(&template)?;
     let mut output = CappedWriter::new(MAX_RENDERED_URL_BYTES);
     template
         .render_captured_to(Serde(context), &mut output)
@@ -191,6 +224,183 @@ pub fn render_redirect_template(
     Ok(output.value)
 }
 
+fn validate_template_syntax(source: &str) -> Result<(), TemplateError> {
+    let parsed = parse(source, "template", SyntaxConfig::default())
+        .map_err(|_| TemplateError::InvalidSyntax)?;
+    validate_stmt(&parsed)
+}
+
+fn validate_statements(statements: &[ast::Stmt<'_>]) -> Result<(), TemplateError> {
+    for statement in statements {
+        validate_stmt(statement)?;
+    }
+    Ok(())
+}
+
+fn validate_stmt(statement: &ast::Stmt<'_>) -> Result<(), TemplateError> {
+    match statement {
+        ast::Stmt::Template(template) => validate_statements(&template.children),
+        ast::Stmt::EmitExpr(emit) => validate_expr(&emit.expr),
+        ast::Stmt::EmitRaw(_) => Ok(()),
+        ast::Stmt::ForLoop(for_loop) => {
+            if for_loop.recursive {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+            validate_expr(&for_loop.target)?;
+            validate_expr(&for_loop.iter)?;
+            if let Some(filter_expr) = &for_loop.filter_expr {
+                validate_expr(filter_expr)?;
+            }
+            validate_statements(&for_loop.body)?;
+            validate_statements(&for_loop.else_body)
+        }
+        ast::Stmt::IfCond(if_cond) => {
+            validate_expr(&if_cond.expr)?;
+            validate_statements(&if_cond.true_body)?;
+            validate_statements(&if_cond.false_body)
+        }
+        ast::Stmt::Set(set) => {
+            validate_expr(&set.target)?;
+            validate_expr(&set.expr)
+        }
+        ast::Stmt::SetBlock(set_block) => {
+            validate_expr(&set_block.target)?;
+            if let Some(filter) = &set_block.filter {
+                validate_expr(filter)?;
+            }
+            validate_statements(&set_block.body)
+        }
+        _ => Err(TemplateError::UnsupportedFeature),
+    }
+}
+
+fn validate_call_args(args: &[ast::CallArg<'_>]) -> Result<(), TemplateError> {
+    for arg in args {
+        match arg {
+            ast::CallArg::Pos(expr) | ast::CallArg::Kwarg(_, expr) => validate_expr(expr)?,
+            ast::CallArg::PosSplat(_) | ast::CallArg::KwargSplat(_) => {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_expr(expr: &ast::Expr<'_>) -> Result<(), TemplateError> {
+    match expr {
+        ast::Expr::Var(_) | ast::Expr::Const(_) => Ok(()),
+        ast::Expr::Slice(slice) => {
+            validate_expr(&slice.expr)?;
+            for expr in [&slice.start, &slice.stop, &slice.step]
+                .into_iter()
+                .flatten()
+            {
+                validate_expr(expr)?;
+            }
+            Ok(())
+        }
+        ast::Expr::UnaryOp(unary) => validate_expr(&unary.expr),
+        ast::Expr::BinOp(bin_op) => {
+            if matches!(
+                bin_op.op,
+                ast::BinOpKind::Add | ast::BinOpKind::Mul | ast::BinOpKind::Concat
+            ) {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+            validate_expr(&bin_op.left)?;
+            validate_expr(&bin_op.right)
+        }
+        ast::Expr::Compare(compare) => {
+            validate_expr(&compare.expr)?;
+            for op in &compare.ops {
+                validate_expr(&op.expr)?;
+            }
+            Ok(())
+        }
+        ast::Expr::IfExpr(if_expr) => {
+            validate_expr(&if_expr.test_expr)?;
+            validate_expr(&if_expr.true_expr)?;
+            if let Some(false_expr) = &if_expr.false_expr {
+                validate_expr(false_expr)?;
+            }
+            Ok(())
+        }
+        ast::Expr::Filter(filter) => {
+            if !ALLOWED_TEMPLATE_FILTERS.contains(&filter.name) {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+            if let Some(expr) = &filter.expr {
+                validate_expr(expr)?;
+            }
+            validate_call_args(&filter.args)
+        }
+        ast::Expr::Test(test) => {
+            if !ALLOWED_TEMPLATE_TESTS.contains(&test.name) {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+            validate_expr(&test.expr)?;
+            validate_call_args(&test.args)
+        }
+        ast::Expr::GetAttr(get_attr) => validate_expr(&get_attr.expr),
+        ast::Expr::GetItem(get_item) => {
+            validate_expr(&get_item.expr)?;
+            validate_expr(&get_item.subscript_expr)
+        }
+        ast::Expr::Call(call) => {
+            let ast::Expr::Var(function) = &call.expr else {
+                return Err(TemplateError::UnsupportedFeature);
+            };
+            if !ALLOWED_TEMPLATE_FUNCTIONS.contains(&function.id) {
+                return Err(TemplateError::UnsupportedFeature);
+            }
+            validate_call_args(&call.args)
+        }
+        ast::Expr::List(_) | ast::Expr::Tuple(_) | ast::Expr::Map(_) => {
+            Err(TemplateError::UnsupportedFeature)
+        }
+    }
+}
+
+fn validate_compiled_template(template: &Template<'_, '_>) -> Result<(), TemplateError> {
+    let compiled = get_compiled_template(template);
+    validate_instructions(&compiled.instructions)?;
+    for instructions in compiled.blocks.values() {
+        validate_instructions(instructions)?;
+    }
+    Ok(())
+}
+
+fn validate_instructions(instructions: &Instructions<'_>) -> Result<(), TemplateError> {
+    for index in 0.. {
+        let Some(instruction) = instructions.get(index) else {
+            break;
+        };
+        let unsupported = match instruction {
+            Instruction::ApplyFilter(name, _, _) => !ALLOWED_TEMPLATE_FILTERS.contains(name),
+            Instruction::PerformTest(name, _, _) => !ALLOWED_TEMPLATE_TESTS.contains(name),
+            Instruction::CallFunction(name, _) => !ALLOWED_TEMPLATE_FUNCTIONS.contains(name),
+            Instruction::LoadConst(value) => match value.kind() {
+                ValueKind::Seq | ValueKind::Iterable => true,
+                ValueKind::Map => !value.is_kwargs(),
+                _ => false,
+            },
+            Instruction::CallMethod(_, _)
+            | Instruction::CallObject(_)
+            | Instruction::BuildList(_)
+            | Instruction::BuildTuple(_)
+            | Instruction::BuildMap(_)
+            | Instruction::Add
+            | Instruction::Mul
+            | Instruction::StringConcat => true,
+            _ => false,
+        };
+        if unsupported {
+            return Err(TemplateError::UnsupportedFeature);
+        }
+    }
+    Ok(())
+}
+
 const fn validate_source_length(source: &str) -> Result<(), TemplateError> {
     if source.len() > MAX_TEMPLATE_SOURCE_BYTES {
         Err(TemplateError::SourceTooLong)
@@ -200,11 +410,27 @@ const fn validate_source_length(source: &str) -> Result<(), TemplateError> {
 }
 
 fn template_environment() -> Environment<'static> {
-    let mut environment = Environment::new();
-    environment.add_filter("dateformat", minijinja_contrib::filters::dateformat);
-    environment.add_filter("datetimeformat", minijinja_contrib::filters::datetimeformat);
+    let mut environment = Environment::empty();
+    environment.add_filter("default", minijinja::filters::default);
+    environment.add_filter("urlencode", minijinja::filters::urlencode);
+    environment.add_filter("lower", minijinja::filters::lower);
+    environment.add_filter("upper", minijinja::filters::upper);
+    environment.add_filter("trim", minijinja::filters::trim);
+    environment.add_filter("int", minijinja::filters::int);
+    environment.add_filter("float", minijinja::filters::float);
+    environment.add_filter("string", minijinja::filters::string);
+    environment.add_filter("bool", minijinja::filters::bool);
+    environment.add_filter("round", minijinja::filters::round);
+    environment.add_filter("length", minijinja::filters::length);
+    environment.add_filter("join", minijinja::filters::join);
+    environment.add_filter("first", minijinja::filters::first);
     environment.add_filter("random", minijinja_contrib::filters::random);
+    environment.add_filter("dateformat", minijinja_contrib::filters::dateformat);
     environment.add_filter("timeformat", minijinja_contrib::filters::timeformat);
+    environment.add_filter("datetimeformat", minijinja_contrib::filters::datetimeformat);
+    environment.add_test("defined", minijinja::tests::is_defined);
+    environment.add_test("undefined", minijinja::tests::is_undefined);
+    environment.add_test("none", minijinja::tests::is_none);
     environment.add_function("now", crate::utils::time::now_timestamp);
     environment.add_function("randrange", minijinja_contrib::globals::randrange);
     environment.add_global("RAND_SEED", rand::random::<u64>());
@@ -327,16 +553,89 @@ mod tests {
     }
 
     #[test]
-    fn random_filter_selects_a_sequence_item() {
+    fn supported_core_filters_render() {
         let rendered = render_redirect_template(
-            "{{ ['https://a.example', 'https://b.example'] | random }}",
+            "{{ ' AbC ' | trim | lower }}|{{ 'ab' | upper }}|{{ '42' | int }}|{{ '4.5' | float }}|{{ 42 | string }}|{{ 1 | bool }}|{{ 4.56 | round(1) }}|{{ request.query_all.q | length }}|{{ request.query_all.q | join(',') }}|{{ request.query_all.q | first }}",
             &context(),
         )
         .unwrap();
-        assert!(matches!(
-            rendered.as_str(),
-            "https://a.example" | "https://b.example"
-        ));
+        assert_eq!(
+            rendered,
+            "abc|AB|42|4.5|42|True|4.6|2|first,hello world|first"
+        );
+    }
+
+    #[test]
+    fn supported_tests_and_control_flow_render() {
+        let rendered = render_redirect_template(
+            "{% set missing = request.query.missing %}{{ missing is undefined }}|{{ missing is defined }}|{{ none is none }}{% if request.device == 'desktop' %}|desktop{% endif %}{% for value in request.query_all.q %}|{{ value }}{% endfor %}",
+            &context(),
+        )
+        .unwrap();
+        assert_eq!(rendered, "True|False|True|desktop|first|hello world");
+    }
+
+    #[test]
+    fn validation_rejects_unsupported_features() {
+        for source in [
+            "{{ 'x' | nosuchfilter }}",
+            "{{ range(10) }}",
+            "{% if request.query.q is string %}https://example.com{% endif %}",
+            "{{ request.query.q.format('x') }}",
+            "{% set f = now %}{{ f() }}",
+            "{{ ['a'] }}",
+            "{{ {'x': 1} }}",
+            "{{ ('a',) }}",
+            "{{ now() + 1 }}",
+            "{{ 1 + 1 }}",
+            "{{ 'x' * 2000 }}",
+            "{{ 'a' * 2 }}",
+            "{{ request.query.q ~ 'x' }}",
+            "{{ 'a' ~ 'b' }}",
+            "{{ 0 in ([0] * 1000000) }}",
+        ] {
+            assert_eq!(
+                validate_redirect_template(source),
+                Err(TemplateError::UnsupportedFeature),
+                "source should be rejected: {source}"
+            );
+        }
+        assert_eq!(
+            render_redirect_template("{{ range(10) }}", &context()),
+            Err(TemplateError::UnsupportedFeature)
+        );
+    }
+
+    #[test]
+    fn validation_accepts_non_allocating_numeric_operators() {
+        assert_eq!(
+            validate_redirect_template(
+                "{{ now() - 1 }}/{{ now() // 3600 }}/{{ now() % 2 }}/{{ 2 ** 8 }}"
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn validation_rejects_unsupported_statement_forms() {
+        for source in [
+            "{% with x = 1 %}https://example.com{% endwith %}",
+            "{% autoescape true %}https://example.com{% endautoescape %}",
+            "{% filter upper %}https://example.com{% endfilter %}",
+        ] {
+            assert_eq!(
+                validate_redirect_template(source),
+                Err(TemplateError::UnsupportedFeature),
+                "source should be rejected: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn random_filter_selects_a_sequence_item() {
+        let rendered =
+            render_redirect_template("{{ request.query_all.q | random }}", &context()).unwrap();
+        assert!(matches!(rendered.as_str(), "first" | "hello world"));
     }
 
     #[test]
@@ -451,7 +750,7 @@ mod tests {
             "{% if request.device.type == 'mobile' %}https://m.example.com/{{ request.query.q | urlencode }}{% else %}https://example.com/{{ request.query.q | urlencode }}{% endif %}",
             "https://example.com/?q={{ request.query_all.q | join(',') | urlencode }}&date={{ now() | datetimeformat(format='iso') }}",
             "{% for value in request.query_all.q %}https://example.com/{{ value | urlencode }}{% endfor %}",
-            "{{ ['https://a.example', 'https://b.example'] | random }}?bucket={{ randrange(100) }}",
+            "{% if randrange(100) < 50 %}https://a.example{% else %}https://b.example{% endif %}?bucket={{ randrange(100) }}",
         ];
 
         for source in cases {
@@ -463,33 +762,22 @@ mod tests {
     }
 
     #[test]
-    fn fuel_preflights_large_repeated_string_allocation() {
-        assert_out_of_fuel("{{ 'x' * 10000000 }}");
-    }
-
-    #[test]
-    fn fuel_limits_large_concatenated_intermediate_values() {
-        assert_out_of_fuel(
-            "{% set x = 'x' * 1000 %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{% set x = x + x %}{{ x }}",
+    fn fuel_limits_long_loop_iterations() {
+        let source = format!(
+            "{{% for item in '{}' %}}{{% set value = item %}}{{% endfor %}}https://example.com",
+            "x".repeat(3000)
         );
+        assert_out_of_fuel(&source);
     }
 
     #[test]
-    fn fuel_limits_expensive_join_and_sequence_iteration() {
-        assert_out_of_fuel("{{ range(100000) | join(',') }}");
-    }
-
-    #[test]
-    fn fuel_limits_expensive_templates() {
-        assert_out_of_fuel(
-            "{% for item in range(10000) %}{% set value = item %}{% endfor %}https://example.com",
+    fn output_limit_applies_to_generated_output() {
+        let source = format!(
+            "{{% for item in '{}' %}}01234567890123456789012345678901234567890123456789{{% endfor %}}",
+            "x".repeat(200)
         );
-    }
-
-    #[test]
-    fn output_limit_applies_to_intermediate_template_values() {
         assert_eq!(
-            render_redirect_template("{{ 'x' * 9000 }}", &context()),
+            render_redirect_template(&source, &context()),
             Err(TemplateError::OutputTooLong)
         );
     }

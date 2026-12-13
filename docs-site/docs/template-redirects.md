@@ -58,13 +58,20 @@ redirecting and applies blacklist rules to the rendered destination.
 
 ## Supported subset
 
-Template redirects support inline variable expressions (`{{ }}`), `if`, `for`,
-and `set` blocks, whitespace control, and MiniJinja's built-in filters including
-`default` and `urlencode`. They also provide `random` for selecting an item from
-a sequence and `randrange` for generating an integer in a range:
+Template redirects support inline variable expressions (`{{ }}`), scalar
+literals, comparisons, boolean operators, `if`, `for`, and `set` blocks, and
+whitespace control. List, tuple, and map literals are deliberately unsupported.
+The `+`, `*`, and `~` operators are also unsupported because they can
+concatenate or repeat variable-length values. The available
+filters are deliberately limited to `default`, `urlencode`, `lower`, `upper`,
+`trim`, `int`, `float`, `string`, `bool`, `round`, `length`, `join`, `first`,
+`random`, `dateformat`, `timeformat`, and `datetimeformat`. The available tests
+are `defined`, `undefined`, and `none`. `random` selects an item from a
+request-provided sequence such as repeated query parameters, and `randrange`
+generates an integer in a range:
 
 ```text
-{{ ["https://a.example", "https://b.example"] | random }}
+https://example.com/?channel={{ request.query_all.channel | random }}
 ```
 
 ```text
@@ -92,11 +99,14 @@ Template source is limited to 4 KiB, rendered output to 8 KiB, and execution to
 10,000 MiniJinja fuel units to protect redirect availability.
 
 Templates use the MiniJinja runtime. Includes, imports, template inheritance,
-asynchronous filters, custom global functions, and unsupported filters such as
-`dump` and `nl2br` are not available. Syntax errors are rejected when the link
-is saved. A runtime error, invalid rendered URL, or unavailable moderation
-check sends the visitor to the standard not-found page and does not record a
-click.
+asynchronous filters, custom global functions, methods, object calls, and all
+other filters, tests, and functions are not available. In particular, `range`,
+`format`, `replace`, `sort`, `map`, `select`, `batch`, `split`, `list`,
+`lipsum`, composite literals, and variable-length concatenation or repetition
+are unsupported. Syntax errors and unsupported features are rejected
+when the link is saved. A runtime error, invalid rendered URL, or unavailable
+moderation check sends the visitor to the standard not-found page and does not
+record a click.
 
 Device-specific destinations use the same mode as the default destination. If
 a link is a template link, every configured device destination must also be a

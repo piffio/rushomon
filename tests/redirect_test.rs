@@ -1004,7 +1004,7 @@ async fn test_template_utility_functions_end_to_end() {
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
-            "destination_url": "{{ ['https://a.example/path', 'https://b.example/path'] | random }}?date={{ 0 | dateformat(format='short') }}&bucket={{ randrange(1) }}&now={{ now() | datetimeformat(format='unix') }}",
+            "destination_url": "{% if randrange(100) < 50 %}https://a.example/path{% else %}https://b.example/path{% endif %}?date={{ 0 | dateformat(format='short') }}&bucket={{ randrange(1) }}&now={{ now() | datetimeformat(format='unix') }}",
             "is_template": true,
             "redirect_type": "307"
         }))
@@ -1068,6 +1068,32 @@ async fn test_template_link_rejects_invalid_configuration() {
         .unwrap();
     assert_eq!(invalid_syntax_response.status(), StatusCode::BAD_REQUEST);
 
+    let unsupported_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ 'x' | nosuchfilter }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported_response.status(), StatusCode::BAD_REQUEST);
+    let unsupported_body = unsupported_response.text().await.unwrap();
+    assert!(unsupported_body.contains("unsupported"));
+
+    let composite_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ ['a'] }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(composite_response.status(), StatusCode::BAD_REQUEST);
+
     let oversized_source = format!("https://example.com/{}", "x".repeat(4097));
     let oversized_response = client
         .post(format!("{}/api/links", BASE_URL))
@@ -1080,6 +1106,49 @@ async fn test_template_link_rejects_invalid_configuration() {
         .await
         .unwrap();
     assert_eq!(oversized_response.status(), StatusCode::BAD_REQUEST);
+
+    let unsupported_device_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ request.query.q | urlencode }}",
+            "ios_url": "https://example.com/{{ 'x' | nosuchfilter }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        unsupported_device_response.status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let create_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ request.query.q | urlencode }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let update_response = client
+        .put(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ 'x' | nosuchfilter }}"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(update_response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -1145,7 +1214,10 @@ async fn test_template_resource_limits_do_not_redirect_or_record_clicks() {
     let create_response = auth_client
         .post(format!("{}/api/links", BASE_URL))
         .json(&json!({
-            "destination_url": "{{ 'x' * 10000000 }}",
+            "destination_url": format!(
+                "{{% for item in '{}' %}}{{% set value = item %}}{{% endfor %}}https://example.com",
+                "x".repeat(3000)
+            ),
             "is_template": true,
             "redirect_type": "307"
         }))

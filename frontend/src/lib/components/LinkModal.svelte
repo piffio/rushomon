@@ -73,8 +73,52 @@
       href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.urlencode.html"
     },
     {
+      name: "lower",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.lower.html"
+    },
+    {
+      name: "upper",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.upper.html"
+    },
+    {
+      name: "trim",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.trim.html"
+    },
+    {
+      name: "int",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.int.html"
+    },
+    {
+      name: "float",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.float.html"
+    },
+    {
+      name: "string",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.string.html"
+    },
+    {
+      name: "bool",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.bool.html"
+    },
+    {
+      name: "round",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.round.html"
+    },
+    {
+      name: "length",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.length.html"
+    },
+    {
+      name: "join",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.join.html"
+    },
+    {
+      name: "first",
+      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.first.html"
+    },
+    {
       name: "random",
-      href: "https://docs.rs/minijinja-contrib/latest/minijinja_contrib/filters/fn.random.html"
+      href: `${DOCS_URL}/docs/template-redirects#supported-subset`
     },
     {
       name: "dateformat",
@@ -806,12 +850,12 @@
                       </p>
                     </div>
                     <a
-                      href="https://docs.rs/minijinja/latest/minijinja/syntax/index.html#expressions"
+                      href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
                       target="_blank"
                       rel="noopener noreferrer"
                       class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
                     >
-                      Expression guide
+                      Template guide
                       <svg
                         class="h-3.5 w-3.5"
                         viewBox="0 0 20 20"
@@ -897,12 +941,12 @@
                           Functions
                         </p>
                         <a
-                          href="https://docs.rs/minijinja/latest/minijinja/functions/index.html#built-in-functions"
+                          href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
                           target="_blank"
                           rel="noopener noreferrer"
                           class="text-[11px] font-medium text-emerald-700 hover:underline"
                         >
-                          View all
+                          Supported subset
                           <span class="sr-only"
                             >functions (opens in a new tab)</span
                           >
@@ -931,12 +975,12 @@
                           Useful filters
                         </p>
                         <a
-                          href="https://docs.rs/minijinja/latest/minijinja/filters/index.html#built-in-filters"
+                          href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
                           target="_blank"
                           rel="noopener noreferrer"
                           class="text-[11px] font-medium text-violet-700 hover:underline"
                         >
-                          View all
+                          Supported subset
                           <span class="sr-only"
                             >filters (opens in a new tab)</span
                           >
