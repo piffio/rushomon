@@ -2,9 +2,15 @@
 ///
 /// Handles admin-specific business rules and validation.
 /// Orchestrates `UserRepository`, `ApiKeyRepository`, `BillingRepository`.
+use crate::models::Link;
 use crate::repositories::{ApiKeyRepository, BillingRepository, UserRepository};
 use crate::utils::AppError;
 use worker::d1::D1Database;
+
+pub struct SuspendUserResult {
+    pub disabled_count: i64,
+    pub org_links: Vec<Link>,
+}
 
 /// Service for admin-related business logic
 pub struct AdminService;
@@ -95,7 +101,7 @@ impl AdminService {
         target_user_id: &str,
         reason: &str,
         admin_user_id: &str,
-    ) -> Result<serde_json::Value, AppError> {
+    ) -> Result<SuspendUserResult, AppError> {
         if target_user_id == admin_user_id {
             return Err(AppError::BadRequest("Cannot suspend yourself".to_string()));
         }
@@ -123,10 +129,10 @@ impl AdminService {
             .disable_all_links_for_org(db, &target_user.org_id)
             .await?;
 
-        Ok(serde_json::json!({
-            "disabled_count": disabled_count,
-            "org_links": org_links
-        }))
+        Ok(SuspendUserResult {
+            disabled_count,
+            org_links,
+        })
     }
 
     /// Unsuspend a user.

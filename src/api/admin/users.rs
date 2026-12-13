@@ -161,27 +161,15 @@ async fn inner_suspend_user(mut req: Request, ctx: RouteContext<()>) -> Result<R
         .suspend_user(&db, &target_user_id, &reason, &user_ctx.user_id)
         .await?;
 
-    let org_links = result["org_links"]
-        .as_array()
-        .ok_or_else(|| AppError::Internal("Invalid service response".to_string()))?;
-    let disabled_count = result["disabled_count"]
-        .as_i64()
-        .ok_or_else(|| AppError::Internal("Invalid service response".to_string()))?;
+    let disabled_count = result.disabled_count;
 
     let kv = ctx.kv("URL_MAPPINGS")?;
-    for link in org_links {
-        if let Some(link_obj) = link.as_object() {
-            if let Some(status) = link_obj.get("status").and_then(|s| s.as_str())
-                && status == "blocked"
-            {
-                continue;
-            }
-            let mut disabled_link =
-                serde_json::from_value::<crate::models::link::Link>(link.clone())
-                    .map_err(|e| AppError::Internal(format!("Failed to parse link: {e}")))?;
-            disabled_link.status = LinkStatus::Disabled;
-            sync_link_mapping_from_link(&db, &kv, &disabled_link).await?;
+    for link in result.org_links {
+        let mut sync_link = link;
+        if !matches!(sync_link.status, LinkStatus::Blocked) {
+            sync_link.status = LinkStatus::Disabled;
         }
+        sync_link_mapping_from_link(&db, &kv, &sync_link).await?;
     }
 
     Ok(Response::from_json(&serde_json::json!({
