@@ -109,7 +109,7 @@ const config: Config = {
       },
       items: [
         {
-          to: '/docs/api',
+          to: '/docs/rushomon-url-shortener-api',
           position: 'left',
           label: 'API Reference',
         },
@@ -138,7 +138,7 @@ const config: Config = {
           items: [
             {
               label: 'API Reference',
-              to: '/docs/api',
+              to: '/docs/rushomon-url-shortener-api',
             },
             {
               label: 'Self-Hosting Guide',
