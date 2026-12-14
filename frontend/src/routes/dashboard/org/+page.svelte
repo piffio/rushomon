@@ -2525,7 +2525,9 @@
                 Migrate links to another organization
               </div>
               <div class="text-sm text-gray-600 mt-1 mb-2">
-                Transfer all links to one of your other organizations.
+                Transfer all links to one of your other organizations. Existing
+                custom-domain assignments are cleared, and target organization
+                domains apply after the transfer.
               </div>
               {#if deleteAction === "migrate"}
                 <select

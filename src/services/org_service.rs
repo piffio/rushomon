@@ -3,7 +3,9 @@
 /// Handles org limit enforcement and member limit checks.
 /// Orchestrates `BillingRepository` and `OrgRepository`.
 use crate::models::{OrgDomain, OrgMember, Organization, Tier};
-use crate::repositories::{BillingRepository, LinkRepository, OrgDomainRepository, OrgRepository};
+use crate::repositories::{
+    BillingRepository, CustomDomainRepository, LinkRepository, OrgDomainRepository, OrgRepository,
+};
 use crate::utils::AppError;
 use chrono::Datelike;
 use worker::d1::D1Database;
@@ -553,12 +555,35 @@ impl OrgService {
 
         match action {
             "delete" => {
-                let link_ids = repo.get_link_ids(db, org_id).await?;
-                for link_id in &link_ids {
-                    if let Some(link) = link_repo.get_by_id(db, link_id, org_id).await? {
-                        let _ = kv.delete(&link.short_code).await;
+                let links = repo.get_links(db, org_id).await?;
+                let domain_repo = CustomDomainRepository::new();
+                let hostnames: Vec<String> = domain_repo
+                    .get_by_org(db, org_id)
+                    .await?
+                    .into_iter()
+                    .map(|domain| domain.hostname)
+                    .collect();
+
+                let mut first_error = None;
+                for link in &links {
+                    if let Err(error) = crate::kv::delete_link_mapping_everywhere_for_hostnames(
+                        kv,
+                        org_id,
+                        &link.short_code,
+                        &hostnames,
+                    )
+                    .await
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error.to_string());
                     }
                 }
+                if let Some(error) = first_error {
+                    return Err(AppError::Internal(format!(
+                        "Failed to remove organization link KV mappings: {error}"
+                    )));
+                }
+
                 repo.delete_all_links(db, org_id).await?;
             }
             "migrate" => {
@@ -625,17 +650,51 @@ impl OrgService {
                         .await?;
                 }
 
+                let source_links = repo.get_links(db, org_id).await?;
+                let domain_repo = CustomDomainRepository::new();
+                let source_hostnames: Vec<String> = domain_repo
+                    .get_by_org(db, org_id)
+                    .await?
+                    .into_iter()
+                    .map(|domain| domain.hostname)
+                    .collect();
+
                 repo.migrate_links(db, org_id, target_id).await?;
 
-                let migrated_link_ids = repo.get_link_ids(db, target_id).await?;
-                for link_id in &migrated_link_ids {
-                    if let Some(link) = link_repo.get_by_id(db, link_id, target_id).await? {
-                        let resolved_forward = link.forward_query_params.unwrap_or(false);
-                        let mapping = link.to_mapping(resolved_forward);
-                        if let Ok(put_builder) = kv.put(&link.short_code, mapping) {
-                            let _ = put_builder.execute().await;
-                        }
+                let mut first_error = None;
+                for source_link in &source_links {
+                    let target_sync_result =
+                        match link_repo.get_by_id_no_auth_all(db, &source_link.id).await {
+                            Ok(Some(link)) if link.org_id == target_id => {
+                                link_repo.sync_kv_from_link(db, kv, &link).await
+                            }
+                            Ok(Some(_) | None) => Err(worker::Error::RustError(
+                                "Migrated link not found in target organization".to_string(),
+                            )),
+                            Err(error) => Err(error),
+                        };
+                    if let Err(error) = target_sync_result
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error.to_string());
                     }
+
+                    if let Err(error) = crate::kv::sync_custom_domain_kv_for_hostnames(
+                        kv,
+                        &source_hostnames,
+                        &source_link.short_code,
+                        None,
+                    )
+                    .await
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error.to_string());
+                    }
+                }
+                if let Some(error) = first_error {
+                    return Err(AppError::Internal(format!(
+                        "Failed to synchronize migrated link KV mappings: {error}"
+                    )));
                 }
             }
             _ => {

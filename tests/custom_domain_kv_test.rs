@@ -57,6 +57,63 @@ fn kv_key_exists(key: &str) -> bool {
     kv_keys_with_prefix(key).iter().any(|name| name == key)
 }
 
+fn kv_key_value(key: &str) -> Option<Value> {
+    let output = std::process::Command::new("wrangler")
+        .args([
+            "kv",
+            "key",
+            "get",
+            key,
+            "--binding",
+            "URL_MAPPINGS",
+            "--preview",
+            "--local",
+            "--text",
+        ])
+        .output()
+        .expect("failed to execute wrangler kv key get");
+    assert!(
+        output.status.success(),
+        "wrangler kv key get failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let trimmed = stdout.trim();
+    if trimmed == "Value not found" {
+        return None;
+    }
+    Some(serde_json::from_str(trimmed).expect("KV value should be JSON"))
+}
+
+fn kv_forward_query_params(key: &str) -> Option<bool> {
+    kv_key_value(key).and_then(|value| value["forward_query_params"].as_bool())
+}
+
+fn seed_active_custom_domain(org_id: &str, hostname: &str, id_suffix: &str) {
+    execute_d1(&format!(
+        "INSERT INTO custom_domains (id, org_id, hostname, status, cf_hostname_id, ssl_status, created_at, verified_at) VALUES ('cd-{id_suffix}', '{org_id}', '{hostname}', 'active', NULL, 'active', 1, 1)"
+    ));
+}
+
+fn seed_owned_org(user_id: &str, suffix: &str, tier: &str) -> String {
+    let org_id = format!("org-{suffix}");
+    let billing_account_id = format!("ba-{suffix}");
+    execute_d1(&format!(
+        "INSERT INTO billing_accounts (id, owner_user_id, tier, created_at) VALUES ('{billing_account_id}', '{user_id}', '{tier}', 1); INSERT INTO organizations (id, name, slug, created_at, created_by, billing_account_id) VALUES ('{org_id}', 'KV Lifecycle {suffix}', 'org-{suffix}', 1, '{user_id}', '{billing_account_id}'); INSERT INTO org_members (org_id, user_id, role, joined_at) VALUES ('{org_id}', '{user_id}', 'owner', 1)"
+    ));
+    org_id
+}
+
+async fn switch_active_org(client: &Client, org_id: &str) {
+    let response = client
+        .post(format!("{}/api/auth/switch-org", BASE_URL))
+        .json(&json!({"org_id": org_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 fn assert_link_kv_state(fixture: &CustomDomainFixture, short_code: &str, expected: bool) {
     let domain_key = format!("{}:{}", fixture.hostname, short_code);
     assert_eq!(
@@ -122,9 +179,34 @@ async fn create_custom_domain_fixture() -> CustomDomainFixture {
 
     let suffix = unique_short_code("kv").to_lowercase();
     let hostname = format!("go-{suffix}.example.test");
-    execute_d1(&format!(
-        "INSERT INTO custom_domains (id, org_id, hostname, status, cf_hostname_id, ssl_status, created_at, verified_at) VALUES ('cd-{suffix}', '{org_id}', '{hostname}', 'active', NULL, 'active', 1, 1)"
-    ));
+    seed_active_custom_domain(&org_id, &hostname, &suffix);
+
+    let host_client = custom_host_client(&hostname);
+    CustomDomainFixture {
+        member_client,
+        host_client,
+        user_id,
+        org_id,
+        hostname,
+    }
+}
+
+async fn create_org_lifecycle_custom_domain_fixture() -> CustomDomainFixture {
+    let member_client = create_mock_oauth_user_client().await;
+    let me_response = member_client
+        .get(format!("{}/api/auth/me", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_response.status(), StatusCode::OK);
+    let me: Value = me_response.json().await.unwrap();
+    let user_id = me["id"].as_str().unwrap().to_string();
+
+    let suffix = unique_short_code("lifecycle").to_lowercase();
+    let org_id = seed_owned_org(&user_id, &format!("source{suffix}"), "unlimited");
+    let hostname = format!("go-{suffix}.example.test");
+    seed_active_custom_domain(&org_id, &hostname, &suffix);
+    switch_active_org(&member_client, &org_id).await;
 
     let host_client = custom_host_client(&hostname);
     CustomDomainFixture {
@@ -502,4 +584,273 @@ async fn test_custom_domain_delete_removes_stale_nonactive_link_keys() {
         .await
         .unwrap();
     assert_not_found(&custom_response);
+}
+
+#[tokio::test]
+async fn test_org_delete_removes_custom_domain_kv_mappings() {
+    let fixture = create_org_lifecycle_custom_domain_fixture().await;
+    let inactive_suffix = unique_short_code("inactivedel").to_lowercase();
+    let inactive_hostname = format!("inactive-{inactive_suffix}.example.test");
+    seed_active_custom_domain(&fixture.org_id, &inactive_hostname, &inactive_suffix);
+
+    let static_link = create_fixture_link(
+        &fixture,
+        &format!(
+            "https://example.com/org-delete-static-{}",
+            unique_short_code("dest")
+        ),
+        false,
+    )
+    .await;
+    let template_link =
+        create_fixture_link(&fixture, "https://example.com/org-delete-template", true).await;
+    let stale_disabled_link = create_fixture_link(
+        &fixture,
+        &format!(
+            "https://example.com/org-delete-disabled-{}",
+            unique_short_code("dest")
+        ),
+        false,
+    )
+    .await;
+    let stale_disabled_id = stale_disabled_link["id"].as_str().unwrap();
+    execute_d1(&format!(
+        "UPDATE links SET status = 'disabled' WHERE id = '{stale_disabled_id}'"
+    ));
+
+    let static_code = static_link["short_code"].as_str().unwrap();
+    let template_code = template_link["short_code"].as_str().unwrap();
+    let stale_disabled_code = stale_disabled_link["short_code"].as_str().unwrap();
+
+    for short_code in [static_code, template_code, stale_disabled_code] {
+        assert_link_kv_state(&fixture, short_code, true);
+        let inactive_domain_key = format!("{inactive_hostname}:{short_code}");
+        assert!(
+            kv_key_exists(&inactive_domain_key),
+            "inactive-domain KV key should exist before deletion for {inactive_domain_key}"
+        );
+    }
+
+    execute_d1(&format!(
+        "UPDATE custom_domains SET status = 'inactive_downgrade' WHERE org_id = '{}' AND hostname = '{inactive_hostname}'",
+        fixture.org_id
+    ));
+
+    let delete_response = fixture
+        .member_client
+        .delete(format!("{}/api/orgs/{}", BASE_URL, fixture.org_id))
+        .json(&json!({"action": "delete"}))
+        .send()
+        .await
+        .unwrap();
+    let status = delete_response.status();
+    let text = delete_response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "delete response: {text}");
+
+    for short_code in [static_code, template_code, stale_disabled_code] {
+        let domain_key = format!("{}:{}", fixture.hostname, short_code);
+        let inactive_domain_key = format!("{inactive_hostname}:{short_code}");
+        assert!(
+            !kv_key_exists(short_code),
+            "bare KV key should be removed for {short_code}"
+        );
+        assert!(
+            !kv_key_exists(&domain_key),
+            "custom-domain KV key should be removed for {domain_key}"
+        );
+        assert!(
+            !kv_key_exists(&inactive_domain_key),
+            "inactive-domain KV key should be removed for {inactive_domain_key}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_org_migrate_moves_custom_domain_kv_mappings() {
+    let fixture = create_org_lifecycle_custom_domain_fixture().await;
+    let suffix = unique_short_code("migrateorg").to_lowercase();
+    let target_org_id = seed_owned_org(&fixture.user_id, &format!("target{suffix}"), "unlimited");
+    let target_hostname = format!("target-{suffix}.example.test");
+    seed_active_custom_domain(&target_org_id, &target_hostname, &format!("target{suffix}"));
+    execute_d1(&format!(
+        "UPDATE organizations SET forward_query_params = 1 WHERE id = '{target_org_id}'"
+    ));
+
+    switch_active_org(&fixture.member_client, &target_org_id).await;
+    let unrelated_response = fixture
+        .member_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": format!(
+                "https://example.com/unrelated-target-{}",
+                unique_short_code("dest")
+            ),
+            "forward_query_params": false,
+            "redirect_type": "301"
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = unrelated_response.status();
+    let text = unrelated_response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "create response: {text}");
+    let unrelated_target_link: Value = serde_json::from_str(&text).unwrap();
+    let unrelated_target_code = unrelated_target_link["short_code"].as_str().unwrap();
+    assert_eq!(
+        kv_forward_query_params(unrelated_target_code),
+        Some(false),
+        "an explicit per-link forward-query setting should override the target org default"
+    );
+
+    switch_active_org(&fixture.member_client, &fixture.org_id).await;
+
+    let inactive_suffix = unique_short_code("inactivemig").to_lowercase();
+    let inactive_hostname = format!("inactive-{inactive_suffix}.example.test");
+    seed_active_custom_domain(&fixture.org_id, &inactive_hostname, &inactive_suffix);
+
+    let active_static_link = create_fixture_link(
+        &fixture,
+        &format!(
+            "https://example.com/org-migrate-static-{}",
+            unique_short_code("dest")
+        ),
+        false,
+    )
+    .await;
+    let active_template_link =
+        create_fixture_link(&fixture, "https://example.com/org-migrate-template", true).await;
+    let disabled_link = create_fixture_link(
+        &fixture,
+        &format!(
+            "https://example.com/org-migrate-disabled-{}",
+            unique_short_code("dest")
+        ),
+        false,
+    )
+    .await;
+    let blocked_link = create_fixture_link(
+        &fixture,
+        &format!(
+            "https://example.com/org-migrate-blocked-{}",
+            unique_short_code("dest")
+        ),
+        false,
+    )
+    .await;
+
+    let disabled_id = disabled_link["id"].as_str().unwrap();
+    let blocked_id = blocked_link["id"].as_str().unwrap();
+    admin_set_link_status(disabled_id, "disabled").await;
+    admin_set_link_status(blocked_id, "blocked").await;
+
+    let active_static_code = active_static_link["short_code"].as_str().unwrap();
+    let active_template_code = active_template_link["short_code"].as_str().unwrap();
+    let disabled_code = disabled_link["short_code"].as_str().unwrap();
+    let blocked_code = blocked_link["short_code"].as_str().unwrap();
+
+    for short_code in [active_static_code, active_template_code] {
+        assert_link_kv_state(&fixture, short_code, true);
+        let inactive_domain_key = format!("{inactive_hostname}:{short_code}");
+        assert!(
+            kv_key_exists(&inactive_domain_key),
+            "inactive-domain KV key should exist before migration for {inactive_domain_key}"
+        );
+    }
+    for short_code in [disabled_code, blocked_code] {
+        assert_link_kv_state(&fixture, short_code, false);
+    }
+
+    execute_d1(&format!(
+        "UPDATE custom_domains SET status = 'inactive_downgrade' WHERE org_id = '{}' AND hostname = '{inactive_hostname}'",
+        fixture.org_id
+    ));
+
+    let migrate_response = fixture
+        .member_client
+        .delete(format!("{}/api/orgs/{}", BASE_URL, fixture.org_id))
+        .json(&json!({
+            "action": "migrate",
+            "target_org_id": target_org_id
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = migrate_response.status();
+    let text = migrate_response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "migrate response: {text}");
+
+    for short_code in [
+        active_static_code,
+        active_template_code,
+        disabled_code,
+        blocked_code,
+    ] {
+        let source_domain_key = format!("{}:{}", fixture.hostname, short_code);
+        let inactive_domain_key = format!("{inactive_hostname}:{short_code}");
+        assert!(
+            !kv_key_exists(&source_domain_key),
+            "source-domain KV key should be removed for {source_domain_key}"
+        );
+        assert!(
+            !kv_key_exists(&inactive_domain_key),
+            "inactive-domain KV key should be removed for {inactive_domain_key}"
+        );
+    }
+
+    for short_code in [active_static_code, active_template_code] {
+        let target_domain_key = format!("{}:{}", target_hostname, short_code);
+        assert!(
+            kv_key_exists(short_code),
+            "bare KV key should exist for migrated active link {short_code}"
+        );
+        assert!(
+            kv_key_exists(&target_domain_key),
+            "target-domain KV key should exist for migrated active link {target_domain_key}"
+        );
+        assert_eq!(
+            kv_forward_query_params(short_code),
+            Some(true),
+            "migrated bare mapping should use the target org forward-query default"
+        );
+        assert_eq!(
+            kv_forward_query_params(&target_domain_key),
+            Some(true),
+            "migrated target-domain mapping should use the target org forward-query default"
+        );
+    }
+
+    for short_code in [disabled_code, blocked_code] {
+        let target_domain_key = format!("{}:{}", target_hostname, short_code);
+        assert!(
+            !kv_key_exists(short_code),
+            "bare KV key should not exist for migrated non-active link {short_code}"
+        );
+        assert!(
+            !kv_key_exists(&target_domain_key),
+            "target-domain KV key should not exist for migrated non-active link {target_domain_key}"
+        );
+    }
+
+    assert_eq!(
+        kv_forward_query_params(unrelated_target_code),
+        Some(false),
+        "migration must not rewrite unrelated target-org links"
+    );
+
+    for link_id in [
+        active_static_link["id"].as_str().unwrap(),
+        active_template_link["id"].as_str().unwrap(),
+        disabled_id,
+        blocked_id,
+    ] {
+        let rows = d1_query(&format!(
+            "SELECT custom_domain FROM links WHERE id = '{link_id}'"
+        ))
+        .expect("migrated link query should succeed");
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]["custom_domain"].is_null(),
+            "migrated link custom_domain should be cleared"
+        );
+    }
 }
