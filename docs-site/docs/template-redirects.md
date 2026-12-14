@@ -158,11 +158,13 @@ valid template.
 ## Runtime enforcement, latency, and availability
 
 After rendering, Rushomon applies configured UTM parameters and forwarded
-visitor query parameters, parses the final URL, and performs one combined D1
-lookup for the link's current billing-account tier, the instance dynamic-host
-setting, and exact/domain blacklist state for that final URL. Exact blacklist
-rules therefore apply after UTM and query-parameter mutation, while domain rules
-continue to apply independently of the query string.
+visitor query parameters, parses the final URL, and performs one combined
+template-policy D1 lookup for the link's current billing-account tier, the
+instance dynamic-host setting, and exact/domain blacklist state for that final
+URL. Exact blacklist rules therefore apply after UTM and query-parameter
+mutation, while domain rules continue to apply independently of the query
+string. Requests through custom domains may still perform the pre-existing
+custom-domain status lookup as well.
 
 Template links require a current Pro, Business, or Unlimited billing tier on
 every request. If an account downgrades below Pro, existing template links fail
@@ -186,7 +188,11 @@ Exports include an `is_template` column so a template cannot be mistaken for a
 static destination. CSV import deliberately rejects template rows; create them
 through the link form or API so their required `307` behavior is explicit.
 
-When deploying this schema, publish the template-aware Worker before enabling
-template writes in the UI or API. An older Worker ignores the KV mode flag and
-can interpret template source as a static destination. If the Worker must be
-rolled back, disable template links and resynchronize their KV mappings first.
+Apply the database migration before deploying the template-aware Worker. The
+migration is safe for the older Worker because existing rows default to static
+mode, while the new Worker's link queries expect the `is_template` column to
+exist. There is no separate template-write feature flag: template writes become
+available with the template-aware deployment. An older Worker ignores the KV
+mode flag and can interpret template source as a static destination. If the
+Worker must be rolled back, disable template links and resynchronize their KV
+mappings first.

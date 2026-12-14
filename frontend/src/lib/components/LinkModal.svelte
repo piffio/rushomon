@@ -862,6 +862,8 @@
                 required
                 rows="5"
                 spellcheck="false"
+                aria-invalid={templateSourceByteCount >
+                  TEMPLATE_SOURCE_MAX_BYTES}
                 aria-describedby="destination-template-byte-count"
                 placeholder={"https://example.com/search?q={{ request.query.q | urlencode }}"}
                 class="w-full resize-y rounded-lg border border-gray-300 px-4 py-2 font-mono text-sm leading-6 focus:border-transparent focus:ring-2 focus:ring-orange-500 disabled:bg-gray-100"

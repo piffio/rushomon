@@ -409,7 +409,19 @@ const fn validate_source_length(source: &str) -> Result<(), TemplateError> {
     }
 }
 
+fn template_rand_seed() -> u64 {
+    rand::random()
+}
+
+fn configure_rand_seed_source() {
+    static SEED_SOURCE_INIT: std::sync::Once = std::sync::Once::new();
+    SEED_SOURCE_INIT.call_once(|| {
+        minijinja_contrib::rand::set_seed_source(Some(template_rand_seed));
+    });
+}
+
 fn template_environment() -> Environment<'static> {
+    configure_rand_seed_source();
     let mut environment = Environment::empty();
     environment.add_filter("default", minijinja::filters::default);
     environment.add_filter("urlencode", minijinja::filters::urlencode);
@@ -433,7 +445,6 @@ fn template_environment() -> Environment<'static> {
     environment.add_test("none", minijinja::tests::is_none);
     environment.add_function("now", crate::utils::time::now_timestamp);
     environment.add_function("randrange", minijinja_contrib::globals::randrange);
-    environment.add_global("RAND_SEED", rand::random::<u64>());
     environment.set_undefined_behavior(UndefinedBehavior::Chainable);
     environment.set_recursion_limit(TEMPLATE_RECURSION_LIMIT);
     environment.set_fuel(Some(TEMPLATE_FUEL));
@@ -646,6 +657,12 @@ mod tests {
     }
 
     #[test]
+    fn rand_seed_is_not_exposed_to_templates() {
+        let rendered = render_redirect_template("{{ RAND_SEED is defined }}", &context()).unwrap();
+        assert_eq!(rendered, "False");
+    }
+
+    #[test]
     fn date_and_time_filters_format_unix_timestamps() {
         let rendered = render_redirect_template(
             "{{ 0 | dateformat(format='short') }}|{{ 0 | timeformat(format='long') }}|{{ 0 | datetimeformat(format='iso') }}",
@@ -747,7 +764,7 @@ mod tests {
     fn representative_templates_use_a_small_fraction_of_the_fuel_budget() {
         let cases = [
             "https://example.com/{{ request.query.q | urlencode }}",
-            "{% if request.device.type == 'mobile' %}https://m.example.com/{{ request.query.q | urlencode }}{% else %}https://example.com/{{ request.query.q | urlencode }}{% endif %}",
+            "{% if request.device == 'mobile' %}https://m.example.com/{{ request.query.q | urlencode }}{% else %}https://example.com/{{ request.query.q | urlencode }}{% endif %}",
             "https://example.com/?q={{ request.query_all.q | join(',') | urlencode }}&date={{ now() | datetimeformat(format='iso') }}",
             "{% for value in request.query_all.q %}https://example.com/{{ value | urlencode }}{% endfor %}",
             "{% if randrange(100) < 50 %}https://a.example{% else %}https://b.example{% endif %}?bucket={{ randrange(100) }}",
