@@ -696,22 +696,7 @@ impl OrgRepository {
         Ok(result.and_then(|v| v["count"].as_f64()).unwrap_or(0.0) as i64)
     }
 
-    /// Get all link IDs for an organization (for KV cleanup)
-    pub async fn get_link_ids(&self, db: &D1Database, org_id: &str) -> Result<Vec<String>> {
-        let stmt = db.prepare("SELECT id FROM links WHERE org_id = ?1");
-        let results = stmt.bind(&[org_id.into()])?.all().await?;
-
-        let link_ids: Vec<String> = results
-            .results::<serde_json::Value>()?
-            .into_iter()
-            .filter_map(|v| v["id"].as_str().map(std::string::ToString::to_string))
-            .collect();
-
-        Ok(link_ids)
-    }
-
     /// Get all links for an organization
-    #[allow(dead_code)]
     pub async fn get_links(&self, db: &D1Database, org_id: &str) -> Result<Vec<Link>> {
         let stmt = db.prepare(
             "SELECT id, org_id, short_code, destination_url, is_template, title, created_by,
@@ -726,13 +711,15 @@ impl OrgRepository {
     }
 
     /// Migrate all links from one org to another (updates both active and inactive links)
+    /// and clear source custom-domain associations that are not valid in the target org.
     pub async fn migrate_links(
         &self,
         db: &D1Database,
         from_org_id: &str,
         to_org_id: &str,
     ) -> Result<()> {
-        let stmt = db.prepare("UPDATE links SET org_id = ?1 WHERE org_id = ?2");
+        let stmt =
+            db.prepare("UPDATE links SET org_id = ?1, custom_domain = NULL WHERE org_id = ?2");
         stmt.bind(&[to_org_id.into(), from_org_id.into()])?
             .run()
             .await?;
