@@ -13,7 +13,7 @@ use crate::models::{
     link::{LinkStatus, UtmParams},
 };
 use crate::repositories::OrgRepository;
-use crate::utils::now_timestamp;
+use crate::utils::{normalize_url_for_blacklist, now_timestamp};
 use serde::Serializer;
 use std::fmt::Write as _;
 use wasm_bindgen::JsValue;
@@ -35,6 +35,15 @@ where
     }
 }
 
+/// Serialize a D1 INTEGER boolean as a JSON boolean.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+pub fn serialize_int_as_bool<S>(value: &i64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_bool(*value != 0)
+}
+
 // ─── Structs ──────────────────────────────────────────────────────────────────
 
 /// Dashboard statistics for an organization
@@ -45,6 +54,14 @@ pub struct DashboardStats {
     pub total_clicks: i64,
 }
 
+/// Policy inputs needed for a template redirect, loaded in one D1 roundtrip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateRedirectPolicy {
+    pub tier: String,
+    pub dynamic_hosts_enabled: bool,
+    pub blacklisted: bool,
+}
+
 /// Link with admin-only fields (creator email, org name)
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AdminLinkBase {
@@ -52,6 +69,8 @@ pub struct AdminLinkBase {
     pub org_id: String,
     pub short_code: String,
     pub destination_url: String,
+    #[serde(default, serialize_with = "serialize_int_as_bool")]
+    pub is_template: i64,
     pub title: Option<String>,
     pub created_by: String,
     pub created_at: i64,
@@ -89,6 +108,75 @@ impl LinkRepository {
         Self
     }
 
+    /// Load template redirect policy state for a link in one indexed query.
+    ///
+    /// The query combines the link's billing tier, the instance dynamic-host
+    /// setting, and exact/domain blacklist predicates for the final mutated
+    /// destination. Missing rows are treated as fail-closed by the caller.
+    pub async fn get_template_redirect_policy(
+        &self,
+        db: &D1Database,
+        link_id: &str,
+        final_destination: &str,
+    ) -> Result<Option<TemplateRedirectPolicy>> {
+        let normalized_destination = normalize_url_for_blacklist(final_destination)
+            .map_err(|e| worker::Error::RustError(format!("Failed to normalize URL: {e}")))?;
+        let parsed = url::Url::parse(final_destination)
+            .map_err(|e| worker::Error::RustError(format!("Failed to parse final URL: {e}")))?;
+        let hostname = parsed
+            .host_str()
+            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+            .filter(|host| !host.is_empty())
+            .ok_or_else(|| worker::Error::RustError("No hostname in URL".to_string()))?;
+
+        let stmt = db.prepare(
+            "SELECT ba.tier AS tier,
+                    COALESCE((SELECT value FROM settings WHERE key = 'template_dynamic_hosts_enabled' LIMIT 1), 'false') AS template_dynamic_hosts_enabled,
+                    EXISTS(
+                        SELECT 1 FROM destination_blacklist
+                        WHERE (match_type = 'exact' AND destination = ?2)
+                           OR (match_type = 'domain' AND (?3 = destination OR ?3 LIKE '%.' || destination))
+                    ) AS blacklisted
+             FROM links l
+             JOIN organizations o ON o.id = l.org_id
+             JOIN billing_accounts ba ON ba.id = o.billing_account_id
+             WHERE l.id = ?1
+             LIMIT 1",
+        );
+        let row: Option<serde_json::Value> = stmt
+            .bind(&[
+                link_id.into(),
+                normalized_destination.into(),
+                hostname.into(),
+            ])?
+            .first(None)
+            .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let tier = row
+            .get("tier")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let dynamic_hosts_enabled = row
+            .get("template_dynamic_hosts_enabled")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value == "true");
+        let blacklisted = row.get("blacklisted").is_some_and(|value| {
+            value.as_bool().unwrap_or(false)
+                || value.as_i64().is_some_and(|number| number != 0)
+                || value.as_f64().is_some_and(|number| number != 0.0)
+        });
+
+        Ok(Some(TemplateRedirectPolicy {
+            tier,
+            dynamic_hosts_enabled,
+            blacklisted,
+        }))
+    }
+
     // ─── User-facing CRUD ────────────────────────────────────────────────────
 
     /// Insert a new link into D1
@@ -96,8 +184,8 @@ impl LinkRepository {
         let utm_json = link.utm_params.as_ref().and_then(UtmParams::to_json_string);
 
         let stmt = db.prepare(
-            "INSERT INTO links (id, org_id, short_code, destination_url, title, created_by, created_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+            "INSERT INTO links (id, org_id, short_code, destination_url, is_template, title, created_by, created_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
         );
 
         stmt.bind(&[
@@ -105,6 +193,7 @@ impl LinkRepository {
             link.org_id.clone().into(),
             link.short_code.clone().into(),
             link.destination_url.clone().into(),
+            (if link.is_template { 1.0 } else { 0.0 }).into(),
             link.title
                 .clone()
                 .map_or(JsValue::NULL, std::convert::Into::into),
@@ -144,7 +233,7 @@ impl LinkRepository {
         org_id: &str,
     ) -> Result<Option<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE id = ?1
              AND org_id = ?2
@@ -158,7 +247,7 @@ impl LinkRepository {
     /// Get a link by ID without org check — active only (public redirects)
     pub async fn get_by_id_no_auth(&self, db: &D1Database, link_id: &str) -> Result<Option<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE id = ?1
              AND status = 'active'"
@@ -173,7 +262,7 @@ impl LinkRepository {
         link_id: &str,
     ) -> Result<Option<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE id = ?1"
         );
@@ -188,7 +277,7 @@ impl LinkRepository {
         org_id: &str,
     ) -> Result<Option<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE short_code = ?1
              AND org_id = ?2
@@ -206,7 +295,7 @@ impl LinkRepository {
         short_code: &str,
     ) -> Result<Option<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE short_code = ?1
              AND status = 'active'"
@@ -228,7 +317,7 @@ impl LinkRepository {
         tags_filter: Option<&[String]>,
     ) -> Result<Vec<Link>> {
         let mut query = String::from(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE org_id = ?1"
         );
@@ -376,6 +465,7 @@ impl LinkRepository {
         link_id: &str,
         org_id: &str,
         destination_url: Option<&str>,
+        is_template: Option<bool>,
         title: Option<&str>,
         status: Option<&str>,
         expires_at: Option<Option<i64>>,
@@ -395,6 +485,12 @@ impl LinkRepository {
         if let Some(url) = destination_url {
             let _ = write!(query, ", destination_url = ?{param_count}");
             params.push(url.into());
+            param_count += 1;
+        }
+
+        if let Some(value) = is_template {
+            let _ = write!(query, ", is_template = ?{param_count}");
+            params.push((if value { 1.0 } else { 0.0 }).into());
             param_count += 1;
         }
 
@@ -734,7 +830,7 @@ impl LinkRepository {
     /// Get all active/disabled links for an org (for CSV/JSON export)
     pub async fn get_all_for_export(&self, db: &D1Database, org_id: &str) -> Result<Vec<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by, created_at, updated_at, expires_at, status, click_count, utm_params, forward_query_params, redirect_type, ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE org_id = ?1
              AND status IN ('active', 'disabled')
@@ -757,7 +853,7 @@ impl LinkRepository {
         domain_filter: Option<&str>,
     ) -> Result<Vec<AdminLinkBase>> {
         let mut query = String::from(
-            "SELECT l.id, l.org_id, l.short_code, l.destination_url, l.title, l.created_by, l.created_at, l.updated_at, l.expires_at, l.status, l.click_count, l.utm_params, l.forward_query_params, l.redirect_type, l.ios_url, l.android_url, l.desktop_url, u.email as creator_email, o.name as org_name
+            "SELECT l.id, l.org_id, l.short_code, l.destination_url, l.is_template, l.title, l.created_by, l.created_at, l.updated_at, l.expires_at, l.status, l.click_count, l.utm_params, l.forward_query_params, l.redirect_type, l.ios_url, l.android_url, l.desktop_url, u.email as creator_email, o.name as org_name
              FROM links l
              JOIN users u ON l.created_by = u.id
              JOIN organizations o ON l.org_id = o.id
@@ -946,13 +1042,49 @@ impl LinkRepository {
     ) -> Result<()> {
         use crate::kv;
         match link.status {
-            LinkStatus::Blocked => {
-                kv::delete_link_mapping(kv_store, &link.org_id, &link.short_code).await
-            }
-            LinkStatus::Active | LinkStatus::Disabled => {
+            LinkStatus::Active => {
                 let resolved_forward = self.resolved_forward_for_link(db, link).await;
                 let mapping = link.to_mapping(resolved_forward);
-                kv::update_link_mapping(kv_store, &link.short_code, &mapping).await
+                kv::update_link_mapping(kv_store, &link.short_code, &mapping).await?;
+                kv::sync_custom_domain_kv(
+                    kv_store,
+                    db,
+                    &link.org_id,
+                    &link.short_code,
+                    Some(&mapping),
+                )
+                .await
+            }
+            LinkStatus::Disabled | LinkStatus::Blocked => {
+                kv::delete_link_mapping_everywhere(db, kv_store, &link.org_id, &link.short_code)
+                    .await
+            }
+        }
+    }
+
+    pub async fn sync_domain_kv_from_link(
+        &self,
+        db: &D1Database,
+        kv_store: &worker::kv::KvStore,
+        link: &Link,
+        hostname: &str,
+    ) -> Result<()> {
+        use crate::kv;
+        match link.status {
+            LinkStatus::Active => {
+                let resolved_forward = self.resolved_forward_for_link(db, link).await;
+                let mapping = link.to_mapping(resolved_forward);
+                kv::links::store_link_mapping_for_domain(
+                    kv_store,
+                    hostname,
+                    &link.short_code,
+                    &mapping,
+                )
+                .await
+            }
+            LinkStatus::Disabled | LinkStatus::Blocked => {
+                kv::links::delete_link_mapping_for_domain(kv_store, hostname, &link.short_code)
+                    .await
             }
         }
     }
@@ -1002,6 +1134,7 @@ mod admin_link_serialization_tests {
             org_id: "org-1".to_string(),
             short_code: "abc123".to_string(),
             destination_url: "https://example.com".to_string(),
+            is_template: 0,
             title: None,
             created_by: "user-1".to_string(),
             created_at: 1234567890,
@@ -1033,6 +1166,7 @@ mod admin_link_serialization_tests {
             org_id: "org-1".to_string(),
             short_code: "abc123".to_string(),
             destination_url: "https://example.com".to_string(),
+            is_template: 0,
             title: None,
             created_by: "user-1".to_string(),
             created_at: 1234567890,
@@ -1063,6 +1197,7 @@ mod admin_link_serialization_tests {
             org_id: "org-1".to_string(),
             short_code: "abc123".to_string(),
             destination_url: "https://example.com".to_string(),
+            is_template: 0,
             title: None,
             created_by: "user-1".to_string(),
             created_at: 1234567890,

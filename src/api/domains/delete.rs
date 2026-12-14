@@ -1,7 +1,7 @@
 /// DELETE /api/orgs/:id/domains/:hostname
 /// Remove a custom domain from an organization
 use crate::auth;
-use crate::repositories::CustomDomainRepository;
+use crate::repositories::{CustomDomainRepository, OrgRepository};
 use crate::services::OrgService;
 use crate::utils::{AppError, cf_saas};
 use worker::d1::D1Database;
@@ -61,21 +61,22 @@ async fn inner(req: Request, ctx: RouteContext<()>) -> Result<Response, AppError
 
     // Clean up all KV entries for this hostname
     let kv = ctx.kv("URL_MAPPINGS")?;
-    let short_codes_result = db
-        .prepare("SELECT short_code FROM links WHERE org_id = ?1 AND status = 'active'")
-        .bind(&[org_id.as_str().into()])
-        .map_err(|e| AppError::Internal(e.to_string()))?
-        .all()
+    let links = OrgRepository::new()
+        .get_links(&db, &org_id)
         .await
-        .map_err(|e| AppError::Internal(e.to_string()))?
-        .results::<serde_json::Value>()
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+        .map_err(AppError::from)?;
 
-    for row in &short_codes_result {
-        if let Some(sc) = row["short_code"].as_str() {
-            let key = format!("{hostname}:{sc}");
-            let _ = kv.delete(&key).await;
+    let mut first_error = None;
+    for link in &links {
+        if let Err(error) =
+            crate::kv::links::delete_link_mapping_for_domain(&kv, &hostname, &link.short_code).await
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
+    }
+    if let Some(error) = first_error {
+        return Err(AppError::Internal(error.to_string()));
     }
 
     // Delete from D1

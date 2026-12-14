@@ -117,6 +117,7 @@ JWT_SECRET=${JWT_SECRET}
 GITHUB_CLIENT_ID=test-github-client-id
 GITHUB_CLIENT_SECRET=test-github-client-secret
 DOMAIN=localhost:${WORKER_PORT}
+SHORT_DOMAIN=localhost
 GITHUB_AUTHORIZE_URL=${MOCK_OAUTH_URL}/github/login/oauth/authorize
 GITHUB_TOKEN_URL=${MOCK_OAUTH_URL}/github/login/oauth/access_token
 GITHUB_USER_URL=${MOCK_OAUTH_URL}/github/api/user

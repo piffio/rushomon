@@ -115,23 +115,15 @@ async fn backfill_kv_for_domain(
     org_id: &str,
     hostname: &str,
 ) -> worker::Result<()> {
-    use crate::models::link::LinkStatus;
-    use crate::repositories::OrgRepository;
+    use crate::repositories::{LinkRepository, OrgRepository};
 
     let links = OrgRepository::new().get_links(db, org_id).await?;
+    let link_repo = LinkRepository::new();
 
     for link in links {
-        if matches!(link.status, LinkStatus::Active) {
-            let resolved_forward = link.forward_query_params.unwrap_or(false);
-            let mapping = link.to_mapping(resolved_forward);
-            crate::kv::links::store_link_mapping_for_domain(
-                kv,
-                hostname,
-                &link.short_code,
-                &mapping,
-            )
+        link_repo
+            .sync_domain_kv_from_link(db, kv, &link, hostname)
             .await?;
-        }
     }
 
     Ok(())

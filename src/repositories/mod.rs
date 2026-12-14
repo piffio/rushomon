@@ -33,7 +33,7 @@ pub use api_key_repository::ApiKeyRepository;
 pub use billing_repository::BillingRepository;
 pub use blacklist_repository::BlacklistRepository;
 pub use custom_domain_repository::CustomDomainRepository;
-pub use link_repository::LinkRepository;
+pub use link_repository::{LinkRepository, TemplateRedirectPolicy};
 pub use org_repository::OrgRepository;
 pub use pending_actions_repository::PendingActionsRepository;
 pub use product_repository::ProductRepository;

@@ -612,9 +612,10 @@ impl OrgRepository {
     #[allow(dead_code)]
     pub async fn get_links(&self, db: &D1Database, org_id: &str) -> Result<Vec<Link>> {
         let stmt = db.prepare(
-            "SELECT id, org_id, short_code, destination_url, title, created_by,
+            "SELECT id, org_id, short_code, destination_url, is_template, title, created_by,
                     created_at, updated_at, expires_at, status, click_count,
-                    utm_params, forward_query_params, redirect_type
+                    utm_params, forward_query_params, redirect_type,
+                    ios_url, android_url, desktop_url, custom_domain
              FROM links
              WHERE org_id = ?1",
         );

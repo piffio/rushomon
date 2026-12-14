@@ -265,6 +265,7 @@ async fn test_public_settings_contains_required_fields() {
         "min_random_code_length",
         "min_custom_code_length",
         "system_min_code_length",
+        "template_dynamic_hosts_enabled",
     ];
 
     for field in required_fields {

@@ -1,4 +1,6 @@
 use crate::utils::short_code::MAX_SHORT_CODE_LENGTH;
+use crate::utils::template::validate_redirect_template;
+use crate::utils::template_policy::validate_template_host_policy;
 use url::Url;
 
 /// Reserved short codes that cannot be used (prevent conflicts with routes)
@@ -70,6 +72,63 @@ pub fn validate_url(url_str: &str) -> Result<String, String> {
         },
         Err(e) => Err(format!("Invalid URL: {e}")),
     }
+}
+
+/// Validate an absolute HTTP or HTTPS URL.
+///
+/// Unlike `validate_url`, this intentionally excludes `mailto:` for contexts
+/// such as rendered redirect templates that must produce a web redirect.
+///
+/// # Errors
+///
+/// Returns an error if the URL is malformed or uses a non-web scheme.
+pub fn validate_http_url(url_str: &str) -> Result<String, String> {
+    match Url::parse(url_str) {
+        Ok(url) => match url.scheme() {
+            "http" | "https" => Ok(url.to_string()),
+            scheme => Err(format!(
+                "Invalid URL scheme: {scheme}. Only http and https are allowed"
+            )),
+        },
+        Err(e) => Err(format!("Invalid URL: {e}")),
+    }
+}
+
+/// Validate and normalize a static destination or compile an inline redirect template.
+///
+/// # Errors
+///
+/// Returns an error when the destination is empty, the static URL is invalid, or the template is invalid.
+pub fn validate_destination(destination: &str, is_template: bool) -> Result<String, String> {
+    let destination = destination.trim();
+    if destination.is_empty() {
+        return Err("Destination cannot be empty".to_string());
+    }
+    if is_template {
+        validate_redirect_template(destination).map_err(|error| error.to_string())?;
+        Ok(destination.to_string())
+    } else {
+        validate_url(destination)
+    }
+}
+
+/// Validate a destination and apply the instance's fixed-origin policy to templates.
+///
+/// Static destinations are intentionally unaffected by the template host policy.
+///
+/// # Errors
+///
+/// Returns an error when the destination is invalid or violates the template host policy.
+pub fn validate_destination_with_template_policy(
+    destination: &str,
+    is_template: bool,
+    dynamic_hosts_enabled: bool,
+) -> Result<String, String> {
+    let validated = validate_destination(destination, is_template)?;
+    if is_template {
+        validate_template_host_policy(&validated, dynamic_hosts_enabled)?;
+    }
+    Ok(validated)
 }
 
 /// Validate a custom short code
@@ -201,6 +260,12 @@ mod tests {
         assert!(validate_url("mailto:user@example.com?subject=Hi&body=There").is_ok());
         assert!(validate_url("mailto:a@example.com,b@example.com?cc=c@example.com").is_ok());
         assert!(validate_url("mailto:?subject=No%20recipient").is_ok()); // recipient optional
+    }
+
+    #[test]
+    fn test_validate_http_url_rejects_mailto() {
+        assert!(validate_http_url("https://example.com").is_ok());
+        assert!(validate_http_url("mailto:user@example.com").is_err());
     }
 
     #[test]

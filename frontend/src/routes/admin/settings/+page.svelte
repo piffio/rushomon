@@ -18,6 +18,7 @@
   let signupsEnabled = $state(true);
   let defaultUserTier = $state("free");
   let founderPricingEnabled = $state(false);
+  let templateDynamicHostsEnabled = $state(false);
 
   // Minimum code length
   let minRandomCodeLength = $state(DEFAULT_MIN_RANDOM_CODE_LENGTH);
@@ -25,6 +26,7 @@
   let systemMinCodeLength = $state(DEFAULT_SYSTEM_MIN_CODE_LENGTH);
   let confirmingSignupToggle = $state(false);
   let confirmingFounderPricingToggle = $state(false);
+  let confirmingTemplateDynamicHostsToggle = $state(false);
 
   // System Operations state
   let cronLoading = $state(false);
@@ -133,6 +135,8 @@
       defaultUserTier = settings.default_user_tier || "free";
       syncCodeLengthState(settings);
       founderPricingEnabled = settings.founder_pricing_active === "true";
+      templateDynamicHostsEnabled =
+        settings.template_dynamic_hosts_enabled === "true";
       discountSlots.pro_monthly = settings.active_discount_pro_monthly || "";
       discountSlots.pro_annual = settings.active_discount_pro_annual || "";
       discountSlots.business_monthly =
@@ -454,6 +458,33 @@
     }
   }
 
+  function handleTemplateDynamicHostsToggle() {
+    confirmingTemplateDynamicHostsToggle = true;
+  }
+
+  async function confirmTemplateDynamicHostsToggle() {
+    saving = true;
+    try {
+      const newValue = templateDynamicHostsEnabled ? "false" : "true";
+      const updatedSettings = await adminApi.updateSetting(
+        "template_dynamic_hosts_enabled",
+        newValue
+      );
+      settings = updatedSettings;
+      templateDynamicHostsEnabled =
+        updatedSettings.template_dynamic_hosts_enabled === "true";
+      showToastMessage(
+        `Dynamic template hosts ${templateDynamicHostsEnabled ? "enabled" : "disabled"}`
+      );
+    } catch (err) {
+      console.error("Failed to update setting:", err);
+      showToastMessage("Failed to update setting");
+    } finally {
+      saving = false;
+      confirmingTemplateDynamicHostsToggle = false;
+    }
+  }
+
   async function handleDefaultTierChange() {
     saving = true;
     try {
@@ -588,6 +619,36 @@
               <option value="free">Free</option>
               <option value="unlimited">Unlimited</option>
             </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dynamic Template Hosts Setting -->
+      <div class="setting-card">
+        <div class="setting-content">
+          <div class="setting-info">
+            <h3>Allow dynamic template hosts</h3>
+            <p class="setting-description">
+              Permit template destinations to choose their host at render time.
+              Keep this disabled unless you specifically need dynamic host
+              routing: visitor-, location-, or time-dependent host changes can
+              show scanners a benign destination while sending victims
+              elsewhere, reducing the effectiveness of proactive moderation.
+            </p>
+          </div>
+          <div class="setting-control">
+            <button
+              onclick={handleTemplateDynamicHostsToggle}
+              disabled={saving}
+              class="toggle-switch {templateDynamicHostsEnabled
+                ? 'enabled'
+                : 'disabled'}"
+              role="switch"
+              aria-checked={templateDynamicHostsEnabled}
+              aria-label="Toggle dynamic template hosts"
+            >
+              <span class="toggle-slider"></span>
+            </button>
           </div>
         </div>
       </div>
@@ -1040,6 +1101,74 @@
               Disable Signups
             {:else}
               Enable Signups
+            {/if}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Dynamic Template Hosts Toggle Confirmation Modal -->
+  {#if confirmingTemplateDynamicHostsToggle}
+    <div
+      class="modal-backdrop"
+      use:backdropClose={() => (confirmingTemplateDynamicHostsToggle = false)}
+    >
+      <div
+        class="modal"
+        onclick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        tabindex="0"
+        onkeydown={(e) =>
+          e.key === "Escape" && (confirmingTemplateDynamicHostsToggle = false)}
+      >
+        <div class="modal-header">
+          <h3>
+            {templateDynamicHostsEnabled
+              ? "Disable Dynamic Template Hosts?"
+              : "Enable Dynamic Template Hosts?"}
+          </h3>
+          <button
+            class="modal-close"
+            onclick={() => (confirmingTemplateDynamicHostsToggle = false)}
+            >&times;</button
+          >
+        </div>
+        <div class="modal-body">
+          <p>
+            {#if templateDynamicHostsEnabled}
+              Dynamic template hosts will be disabled. Existing templates that
+              do not start with a fixed HTTP/HTTPS origin will stop redirecting
+              until their destinations are corrected or this setting is enabled
+              again.
+            {:else}
+              <strong>Abuse risk:</strong> dynamic hosts let a template choose different
+              destination hosts based on visitor, geography, time, or randomness.
+              This can evade scanner-based review and make proactive moderation less
+              effective. Enable this only for instances where that risk is acceptable.
+            {/if}
+          </p>
+        </div>
+        <div class="modal-footer">
+          <button
+            class="btn btn-secondary"
+            onclick={() => (confirmingTemplateDynamicHostsToggle = false)}
+            disabled={saving}
+          >
+            Cancel
+          </button>
+          <button
+            class="btn btn-primary"
+            onclick={confirmTemplateDynamicHostsToggle}
+            disabled={saving}
+          >
+            {#if saving}
+              Updating...
+            {:else if templateDynamicHostsEnabled}
+              Disable Dynamic Hosts
+            {:else}
+              Enable Dynamic Hosts
             {/if}
           </button>
         </div>

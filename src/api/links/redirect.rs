@@ -1,14 +1,17 @@
 use crate::kv;
 use crate::middleware::{RateLimitConfig, RateLimiter, is_kv_rate_limiting_enabled};
-use crate::models::{AnalyticsEvent, link::LinkStatus};
-use crate::repositories::{CustomDomainRepository, LinkRepository};
+use crate::models::{AnalyticsEvent, Tier, link::LinkStatus};
+use crate::repositories::{CustomDomainRepository, LinkRepository, TemplateRedirectPolicy};
 use crate::utils::device::{DeviceType, detect_device};
-use crate::utils::{get_client_ip, get_frontend_url, hash_ip, now_timestamp};
+use crate::utils::{
+    TemplateContext, fixed_template_origin_matches, get_client_ip, get_frontend_url, hash_ip,
+    now_timestamp, render_redirect_template, validate_http_url,
+};
 use chrono::TimeZone;
 use std::future::Future;
 use std::pin::Pin;
 use worker::d1::D1Database;
-use worker::{Env, Request, Response, Result, RouteContext, Url, console_log};
+use worker::{Env, Headers, Request, Response, Result, RouteContext, Url, console_log};
 
 /// Determine if the request is on a custom domain by comparing the request host
 /// to the configured `SHORT_DOMAIN`. Returns Some(hostname) if it's a custom domain,
@@ -175,7 +178,36 @@ pub async fn handle_redirect(
         }
     };
 
-    let mut destination_url = Url::parse(effective_destination)?;
+    let rendered_destination;
+    let destination = if mapping.is_template {
+        let Ok(template_context) =
+            TemplateContext::from_request(&req, &short_code, custom_host.is_some())
+        else {
+            log_template_failure(&mapping.link_id, "request_context");
+            return template_failure(not_found_url);
+        };
+        let rendered = match render_redirect_template(effective_destination, &template_context) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                let category = match error {
+                    crate::utils::TemplateError::OutputTooLong => "output_limit",
+                    _ => "render",
+                };
+                log_template_failure(&mapping.link_id, category);
+                return template_failure(not_found_url);
+            }
+        };
+        let Ok(destination) = validate_http_url(&rendered) else {
+            log_template_failure(&mapping.link_id, "invalid_destination");
+            return template_failure(not_found_url);
+        };
+        rendered_destination = destination;
+        rendered_destination.as_str()
+    } else {
+        effective_destination
+    };
+
+    let mut destination_url = Url::parse(destination)?;
     let is_mailto = destination_url.scheme() == "mailto";
 
     // UTM tagging and visitor query-param forwarding only make sense for
@@ -219,6 +251,22 @@ pub async fn handle_redirect(
         }
     } // end !is_mailto
 
+    if mapping.is_template {
+        let Ok(db) = ctx.env.get_binding::<D1Database>("rushomon") else {
+            log_template_failure(&mapping.link_id, "policy_unavailable");
+            return template_failure(not_found_url);
+        };
+        let policy_result = LinkRepository::new()
+            .get_template_redirect_policy(&db, &mapping.link_id, destination_url.as_str())
+            .await;
+        if let Err(category) =
+            template_policy_decision(&policy_result, effective_destination, &destination_url)
+        {
+            log_template_failure(&mapping.link_id, category);
+            return template_failure(not_found_url);
+        }
+    }
+
     let response = if is_mailto {
         // Serve an HTML interstitial that opens the visitor's mail client. A
         // plain `Location: mailto:` redirect is unreliable across browsers and
@@ -230,6 +278,11 @@ pub async fn handle_redirect(
         let _ = headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
         let _ = headers.set("X-Robots-Tag", "noindex, nofollow");
         response
+    } else if mapping.is_template {
+        let headers = Headers::new();
+        headers.set("Location", destination_url.as_str())?;
+        headers.set("Cache-Control", "private, no-store")?;
+        Response::empty()?.with_status(307).with_headers(headers)
     } else {
         let redirect_status = mapping.redirect_type.parse::<u16>().unwrap_or(301);
         Response::redirect_with_status(destination_url, redirect_status)?
@@ -326,4 +379,162 @@ pub async fn handle_redirect(
         response,
         analytics_future: Some(analytics_future),
     })
+}
+
+fn log_template_failure(link_id: &str, category: &str) {
+    console_log!(
+        "{}",
+        serde_json::json!({
+            "event": "template_redirect_failed",
+            "link_id": link_id,
+            "category": category,
+            "level": "warn"
+        })
+    );
+}
+
+fn template_failure(not_found_url: Url) -> Result<RedirectResult> {
+    Ok(RedirectResult {
+        response: Response::redirect_with_status(not_found_url, 302)?,
+        analytics_future: None,
+    })
+}
+
+fn template_policy_decision(
+    result: &Result<Option<TemplateRedirectPolicy>>,
+    template_source: &str,
+    final_url: &Url,
+) -> std::result::Result<(), &'static str> {
+    let Ok(Some(policy)) = result else {
+        return Err("policy_unavailable");
+    };
+
+    if !matches!(
+        Tier::from_str_value(&policy.tier),
+        Some(Tier::Pro | Tier::Business | Tier::Unlimited)
+    ) {
+        return Err("tier");
+    }
+    if policy.blacklisted {
+        return Err("blacklisted");
+    }
+    if !policy.dynamic_hosts_enabled && !fixed_template_origin_matches(template_source, final_url) {
+        return Err("dynamic_host");
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TemplateRedirectPolicy, template_policy_decision};
+    use worker::Url;
+
+    fn policy(dynamic_hosts_enabled: bool, blacklisted: bool) -> TemplateRedirectPolicy {
+        policy_with_tier("pro", dynamic_hosts_enabled, blacklisted)
+    }
+
+    fn policy_with_tier(
+        tier: &str,
+        dynamic_hosts_enabled: bool,
+        blacklisted: bool,
+    ) -> TemplateRedirectPolicy {
+        TemplateRedirectPolicy {
+            tier: tier.to_string(),
+            dynamic_hosts_enabled,
+            blacklisted,
+        }
+    }
+
+    #[test]
+    fn template_policy_errors_fail_closed() {
+        let final_url = Url::parse("https://example.com/").unwrap();
+        assert_eq!(
+            template_policy_decision(&Ok(None), "https://example.com/", &final_url),
+            Err("policy_unavailable")
+        );
+        assert_eq!(
+            template_policy_decision(
+                &Err(worker::Error::RustError("unavailable".to_string())),
+                "https://example.com/",
+                &final_url
+            ),
+            Err("policy_unavailable")
+        );
+    }
+
+    #[test]
+    fn template_policy_rejects_tiers_below_pro() {
+        let final_url = Url::parse("https://example.com/").unwrap();
+        for tier in ["free", "", "unknown"] {
+            assert_eq!(
+                template_policy_decision(
+                    &Ok(Some(policy_with_tier(tier, false, false))),
+                    "https://example.com/",
+                    &final_url
+                ),
+                Err("tier")
+            );
+        }
+
+        for tier in ["pro", "business", "unlimited"] {
+            assert_eq!(
+                template_policy_decision(
+                    &Ok(Some(policy_with_tier(tier, false, false))),
+                    "https://example.com/",
+                    &final_url
+                ),
+                Ok(())
+            );
+        }
+    }
+
+    #[test]
+    fn template_policy_rejects_blacklisted_final_url() {
+        let final_url = Url::parse("https://example.com/?utm_source=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, true))),
+                "https://example.com/",
+                &final_url
+            ),
+            Err("blacklisted")
+        );
+    }
+
+    #[test]
+    fn template_policy_enforces_fixed_origin_when_dynamic_hosts_are_disabled() {
+        let matching_url = Url::parse("https://example.com/search?q=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, false))),
+                "https://example.com/search?q={{ request.query.q | urlencode }}",
+                &matching_url
+            ),
+            Ok(())
+        );
+
+        let mismatched_url = Url::parse("https://evil.example/search?q=test").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(false, false))),
+                "https://example.com/search?q={{ request.query.q | urlencode }}",
+                &mismatched_url
+            ),
+            Err("dynamic_host")
+        );
+    }
+
+    #[test]
+    fn template_policy_allows_other_origins_when_dynamic_hosts_are_enabled() {
+        let final_url = Url::parse("https://evil.example/landing").unwrap();
+        assert_eq!(
+            template_policy_decision(
+                &Ok(Some(policy(true, false))),
+                "https://{{ request.query.host }}/landing",
+                &final_url
+            ),
+            Ok(())
+        );
+    }
 }

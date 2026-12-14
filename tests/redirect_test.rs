@@ -4,6 +4,76 @@ use serde_json::json;
 mod common;
 use common::*;
 
+async fn get_template_dynamic_hosts_setting(client: &reqwest::Client) -> String {
+    let response = client
+        .get(format!("{}/api/admin/settings", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings: serde_json::Value = response.json().await.unwrap();
+    settings["template_dynamic_hosts_enabled"]
+        .as_str()
+        .unwrap_or("false")
+        .to_string()
+}
+
+async fn set_template_dynamic_hosts_setting(client: &reqwest::Client, value: &str) {
+    let response = client
+        .put(format!("{}/api/admin/settings", BASE_URL))
+        .json(&json!({
+            "key": "template_dynamic_hosts_enabled",
+            "value": value
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn add_blacklist_entry(client: &reqwest::Client, destination: &str, match_type: &str) {
+    let response = client
+        .post(format!("{}/api/admin/blacklist", BASE_URL))
+        .json(&json!({
+            "destination": destination,
+            "match_type": match_type,
+            "reason": "Template final-url blacklist integration test"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn remove_blacklist_entries(client: &reqwest::Client, destination: &str, match_type: &str) {
+    let entries: serde_json::Value = client
+        .get(format!("{}/api/admin/blacklist", BASE_URL))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    if let Some(entries) = entries.as_array() {
+        for entry in entries {
+            if entry["destination"].as_str() == Some(destination)
+                && entry["match_type"].as_str() == Some(match_type)
+            {
+                let response = client
+                    .delete(format!(
+                        "{}/api/admin/blacklist/{}",
+                        BASE_URL,
+                        entry["id"].as_str().unwrap()
+                    ))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_redirect_with_301() {
     let short_code = create_link_and_get_code("https://example.com/destination").await;
@@ -873,4 +943,669 @@ async fn test_mailto_interstitial_displays_path_and_to_recipients() {
         body.contains("path@example.com, query@example.com"),
         "Interstitial must display the complete To recipient list"
     );
+}
+
+#[tokio::test]
+async fn test_template_link_renders_request_context_end_to_end() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/search?q={{ request.query.q | urlencode }}&lang={{ request.headers['accept-language'] | urlencode }}&secret={{ request.headers.authorization }}{{ request.headers.cookie }}{{ request.headers['cf-connecting-ip'] }}{{ request.headers['true-client-ip'] }}{{ request.headers['cf-access-jwt-assertion'] }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    assert_eq!(link["is_template"], true);
+    assert_eq!(link["redirect_type"], "307");
+
+    let export = auth_client
+        .get(format!("{}/api/links/export", BASE_URL))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(export.starts_with("short_code,destination_url,is_template,"));
+    assert!(export.contains(",true,"));
+
+    let import_response = auth_client
+        .post(format!("{}/api/links/import", BASE_URL))
+        .json(&json!({
+            "links": [{
+                "destination_url": link["destination_url"],
+                "is_template": true
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(import_response.status(), StatusCode::OK);
+    let import_result: serde_json::Value = import_response.json().await.unwrap();
+    assert_eq!(import_result["created"], 0);
+    assert_eq!(import_result["failed"], 1);
+
+    let response = public_client
+        .get(format!(
+            "{}/{}?q=hello%20world",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .header("accept-language", "en-CA")
+        .header("authorization", "Bearer must-not-leak")
+        .header("cookie", "session=must-not-leak")
+        .header("true-client-ip", "192.0.2.1")
+        .header("cf-access-jwt-assertion", "must-not-leak")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        response.headers().get("cache-control").unwrap(),
+        "private, no-store"
+    );
+    assert_eq!(
+        response.headers().get("location").unwrap(),
+        "https://example.com/search?q=hello%20world&lang=en-CA&secret="
+    );
+
+    let missing_value_response = public_client
+        .get(format!(
+            "{}/{}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        missing_value_response.status(),
+        StatusCode::TEMPORARY_REDIRECT
+    );
+    assert_eq!(
+        missing_value_response.headers().get("location").unwrap(),
+        "https://example.com/search?q=&lang=&secret="
+    );
+
+    let update_response = auth_client
+        .put(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .json(&json!({
+            "destination_url": "https://example.com/static",
+            "is_template": false,
+            "redirect_type": "301"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(update_response.status(), StatusCode::OK);
+
+    let static_response = public_client
+        .get(format!(
+            "{}/{}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(static_response.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        static_response.headers().get("location").unwrap(),
+        "https://example.com/static"
+    );
+}
+
+#[tokio::test]
+async fn test_template_utility_functions_end_to_end() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/path{% if randrange(100) < 50 %}-a{% else %}-b{% endif %}?date={{ 0 | dateformat(format='short') }}&bucket={{ randrange(1) }}&now={{ now() | datetimeformat(format='unix') }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let response = public_client
+        .get(format!(
+            "{}/{}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        location.starts_with("https://example.com/path-a?")
+            || location.starts_with("https://example.com/path-b?")
+    );
+    assert!(location.contains("date=1970-01-01&bucket=0&now="));
+    let timestamp = location.rsplit('=').next().unwrap().parse::<i64>().unwrap();
+    assert!(timestamp > 0);
+}
+
+#[tokio::test]
+async fn test_template_link_rejects_invalid_configuration() {
+    let client = authenticated_client();
+
+    let permanent_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ request.query.q }}",
+            "is_template": true,
+            "redirect_type": "301"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(permanent_response.status(), StatusCode::BAD_REQUEST);
+
+    let invalid_syntax_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ invalid",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid_syntax_response.status(), StatusCode::BAD_REQUEST);
+
+    let unsupported_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ 'x' | nosuchfilter }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported_response.status(), StatusCode::BAD_REQUEST);
+    let unsupported_body = unsupported_response.text().await.unwrap();
+    assert!(unsupported_body.contains("unsupported"));
+
+    let composite_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ ['a'] }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(composite_response.status(), StatusCode::BAD_REQUEST);
+
+    let oversized_source = format!("https://example.com/{}", "x".repeat(4097));
+    let oversized_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": oversized_source,
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oversized_response.status(), StatusCode::BAD_REQUEST);
+
+    let unsupported_device_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ request.query.q | urlencode }}",
+            "ios_url": "https://example.com/{{ 'x' | nosuchfilter }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        unsupported_device_response.status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let create_response = client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ request.query.q | urlencode }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let update_response = client
+        .put(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .json(&json!({
+            "destination_url": "https://example.com/{{ 'x' | nosuchfilter }}"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(update_response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_template_redirect_failures_do_not_record_clicks() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "{{ request.query.target }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    for target in ["/relative", "javascript:alert(1)"] {
+        let response = public_client
+            .get(format!(
+                "{}/{}?target={}",
+                BASE_URL,
+                short_code,
+                urlencoding::encode(target)
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert!(
+            response
+                .headers()
+                .get("location")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .ends_with("/404")
+        );
+    }
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
+}
+
+#[tokio::test]
+async fn test_template_resource_limits_do_not_redirect_or_record_clicks() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": format!(
+                "https://example.com/{{% for item in '{}' %}}{{% set value = item %}}{{% endfor %}}",
+                "x".repeat(3000)
+            ),
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let response = public_client
+        .get(format!(
+            "{}/{}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+}
+
+#[tokio::test]
+async fn test_template_redirect_checks_rendered_domain_blacklist() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
+    let blocked_domain = format!("{}.example.net", unique_short_code("template-block"));
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://{{ request.query.host }}/landing",
+            "is_template": true,
+            "redirect_type": "307",
+            "utm_params": {
+                "utm_source": "domain-check"
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let block_response = auth_client
+        .post(format!("{}/api/admin/blacklist", BASE_URL))
+        .json(&json!({
+            "destination": blocked_domain,
+            "match_type": "domain",
+            "reason": "Template redirect integration test"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(block_response.status(), StatusCode::OK);
+
+    let response = public_client
+        .get(format!(
+            "{}/{}?host={}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap(),
+            urlencoding::encode(&blocked_domain)
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+
+    let blacklist_entries: serde_json::Value = auth_client
+        .get(format!("{}/api/admin/blacklist", BASE_URL))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    if let Some(entry) = blacklist_entries.as_array().and_then(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry["destination"].as_str() == Some(blocked_domain.as_str()))
+    }) {
+        let delete_response = auth_client
+            .delete(format!(
+                "{}/api/admin/blacklist/{}",
+                BASE_URL,
+                entry["id"].as_str().unwrap()
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(delete_response.status(), StatusCode::OK);
+    }
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
+}
+
+#[tokio::test]
+async fn test_template_exact_blacklist_applies_after_utm_params() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let unique_host = format!("utm-final-{}.example.net", unique_short_code("blk"));
+    let template_source = format!("https://{unique_host}/campaign");
+    let final_url = format!("{template_source}?utm_source=newsletter");
+
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": template_source,
+            "is_template": true,
+            "redirect_type": "307",
+            "utm_params": {
+                "utm_source": "newsletter"
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    add_blacklist_entry(&auth_client, &final_url, "exact").await;
+
+    let blocked_response = public_client
+        .get(format!("{}/{}", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_response.status(), StatusCode::FOUND);
+    assert!(
+        blocked_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    let persisted: serde_json::Value = auth_client
+        .get(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(persisted["click_count"], 0);
+
+    remove_blacklist_entries(&auth_client, &final_url, "exact").await;
+}
+
+#[tokio::test]
+async fn test_template_exact_blacklist_applies_after_forwarded_query_params() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let unique_host = format!("forward-final-{}.example.net", unique_short_code("blk"));
+    let template_source = format!("https://{unique_host}/landing");
+    let bad_final_url = format!("{template_source}?ref=bad");
+
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": template_source,
+            "is_template": true,
+            "redirect_type": "307",
+            "forward_query_params": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    add_blacklist_entry(&auth_client, &bad_final_url, "exact").await;
+
+    let allowed_response = public_client
+        .get(format!("{}/{}?ref=other", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed_response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        allowed_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        format!("{template_source}?ref=other")
+    );
+
+    let blocked_response = public_client
+        .get(format!("{}/{}?ref=bad", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_response.status(), StatusCode::FOUND);
+    assert!(
+        blocked_response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("/404")
+    );
+
+    remove_blacklist_entries(&auth_client, &bad_final_url, "exact").await;
+}
+
+#[tokio::test]
+async fn test_device_destination_templates_and_mode_transition_validation() {
+    let auth_client = authenticated_client();
+    let public_client = test_client();
+    let original_dynamic_hosts_setting = get_template_dynamic_hosts_setting(&auth_client).await;
+    set_template_dynamic_hosts_setting(&auth_client, "true").await;
+    let create_response = auth_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": "https://example.com/default",
+            "ios_url": "{{ request.query.ios }}",
+            "is_template": true,
+            "redirect_type": "307"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+
+    let ios_response = public_client
+        .get(format!(
+            "{}/{}?ios={}",
+            BASE_URL,
+            link["short_code"].as_str().unwrap(),
+            urlencoding::encode("https://apps.example.com/ios")
+        ))
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ios_response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        ios_response.headers().get("location").unwrap(),
+        "https://apps.example.com/ios"
+    );
+
+    let invalid_transition = auth_client
+        .put(format!(
+            "{}/api/links/{}",
+            BASE_URL,
+            link["id"].as_str().unwrap()
+        ))
+        .json(&json!({
+            "destination_url": "https://example.com/static",
+            "is_template": false,
+            "redirect_type": "301"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid_transition.status(), StatusCode::BAD_REQUEST);
+    set_template_dynamic_hosts_setting(&auth_client, &original_dynamic_hosts_setting).await;
 }

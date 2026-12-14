@@ -724,6 +724,8 @@
         bind:isOpen={isModalOpen}
         {usage}
         {activeDomains}
+        templateDynamicHostsEnabled={data.publicSettings
+          ?.template_dynamic_hosts_enabled ?? false}
         minShortCodeLength={effectiveMinLength}
         on:saved={handleLinkSaved}
       />

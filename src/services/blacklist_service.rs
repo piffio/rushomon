@@ -71,7 +71,9 @@ impl BlacklistService {
                 );
             }
 
-            match crate::kv::delete_link_mapping(kv, &link.org_id, &link.short_code).await {
+            match crate::kv::delete_link_mapping_everywhere(db, kv, &link.org_id, &link.short_code)
+                .await
+            {
                 Ok(()) => {}
                 Err(e) => {
                     console_log!(

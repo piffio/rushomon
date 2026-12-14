@@ -125,6 +125,124 @@ async fn test_admin_suspend_user() {
 }
 
 #[tokio::test]
+async fn test_admin_suspend_user_with_link_updates_redirects() {
+    let admin_client = authenticated_client();
+    let member_client = create_mock_oauth_user_client().await;
+
+    let me_response = member_client
+        .get(format!("{}/api/auth/me", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_response.status(), StatusCode::OK);
+    let me: serde_json::Value = me_response.json().await.unwrap();
+    let target_user_id = me["id"].as_str().unwrap().to_string();
+
+    let billing_response = member_client
+        .get(format!("{}/api/billing/status", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(billing_response.status(), StatusCode::OK);
+    let billing: serde_json::Value = billing_response.json().await.unwrap();
+    let billing_account_id = billing["billing_account_id"]
+        .as_str()
+        .expect("new user should have a billing account")
+        .to_string();
+
+    let tier_response = admin_client
+        .put(format!(
+            "{}/api/admin/billing-accounts/{}/tier",
+            BASE_URL, billing_account_id
+        ))
+        .json(&json!({"tier": "unlimited"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tier_response.status(), StatusCode::OK);
+
+    let destination = format!(
+        "https://example.com/suspend-test-{}",
+        unique_short_code("user")
+    );
+    let create_response = member_client
+        .post(format!("{}/api/links", BASE_URL))
+        .json(&json!({
+            "destination_url": destination,
+            "title": "Suspension regression test",
+            "forward_query_params": true,
+            "utm_params": {"utm_source": "suspend-test"},
+            "redirect_type": "301"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_response.status(), StatusCode::OK);
+    let link: serde_json::Value = create_response.json().await.unwrap();
+    let short_code = link["short_code"].as_str().unwrap();
+
+    let public_client = test_client();
+    let before_response = public_client
+        .get(format!("{}/{}?visitor=yes", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(before_response.status(), StatusCode::MOVED_PERMANENTLY);
+    let before_location = before_response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(before_location.contains("utm_source=suspend-test"));
+    assert!(before_location.contains("visitor=yes"));
+
+    let suspend_response = admin_client
+        .put(format!(
+            "{}/api/admin/users/{}/suspend",
+            BASE_URL, target_user_id
+        ))
+        .json(&json!({"reason": "Suspension KV regression test"}))
+        .send()
+        .await
+        .unwrap();
+    let suspend_status = suspend_response.status();
+    let suspend_text = suspend_response.text().await.unwrap();
+    assert_eq!(
+        suspend_status,
+        StatusCode::OK,
+        "suspend response: {suspend_text}"
+    );
+    let suspend_body: serde_json::Value = serde_json::from_str(&suspend_text).unwrap();
+    assert_eq!(suspend_body["success"], true);
+    assert_eq!(suspend_body["disabled_links"], 1);
+
+    let after_response = public_client
+        .get(format!("{}/{}", BASE_URL, short_code))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after_response.status(), StatusCode::FOUND);
+    let after_location = after_response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(after_location.ends_with("/404"));
+
+    let unsuspend_response = admin_client
+        .put(format!(
+            "{}/api/admin/users/{}/unsuspend",
+            BASE_URL, target_user_id
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsuspend_response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn test_admin_cannot_suspend_self() {
     let client = authenticated_client();
 
