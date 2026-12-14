@@ -70,7 +70,7 @@ docs-dev:
 version-tag: docs-gen
 	@VERSION=$$(grep -E '^version\s*=' Cargo.toml | head -1 | cut -d'"' -f2) && \
 	echo "🏷️  Creating git tag for v$$VERSION..." && \
-	git add Cargo.toml \
+	git add Cargo.toml Cargo.lock \
 		frontend/package.json frontend/package-lock.json \
 		docs-site/package.json docs-site/package-lock.json \
 		docs/openapi/v$$VERSION.json \
