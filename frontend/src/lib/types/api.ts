@@ -387,6 +387,29 @@ export interface InviteInfo {
   invited_by?: string;
   email?: string;
   expires_at?: number;
+  is_member?: boolean;
+}
+
+export interface OrgMemberExclusion {
+  id: string;
+  org_id: string;
+  user_id: string;
+  email: string;
+  created_by: string;
+  created_at: number;
+}
+
+export interface OrgDomain {
+  id: string;
+  org_id: string;
+  domain: string;
+  verification_method: string;
+  verification_token?: string;
+  is_verified: boolean;
+  created_at: number;
+  verified_at?: number;
+  /** Server-computed hint: does this domain use Cloudflare nameservers? */
+  is_cloudflare?: boolean;
 }
 
 export interface ListOrgsResponse {

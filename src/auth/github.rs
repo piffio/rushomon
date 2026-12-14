@@ -119,7 +119,7 @@ pub async fn exchange_code_for_token(
 /// # Errors
 ///
 /// Returns an error if the operation cannot be completed.
-pub async fn fetch_user_emails(access_token: &str) -> Result<Vec<GitHubEmail>> {
+pub async fn fetch_user_emails(access_token: &str, emails_url: &str) -> Result<Vec<GitHubEmail>> {
     let headers = Headers::new();
     headers.set("Authorization", &format!("token {access_token}"))?;
     headers.set("User-Agent", "Rushomon")?;
@@ -128,7 +128,7 @@ pub async fn fetch_user_emails(access_token: &str) -> Result<Vec<GitHubEmail>> {
     let mut init = RequestInit::new();
     init.with_method(Method::Get).with_headers(headers);
 
-    let request = Request::new_with_init("https://api.github.com/user/emails", &init)?;
+    let request = Request::new_with_init(emails_url, &init)?;
     let mut response = Fetch::Request(request).send().await?;
 
     if response.status_code() != 200 {
@@ -190,9 +190,16 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
 
     let github_user: GitHubUser = response.json().await?;
 
-    // If email is not provided in the main user endpoint, fetch from emails endpoint
-    let email = if github_user.email.is_none() {
-        fetch_user_emails(access_token).await.map_or_else(
+    // SECURITY: never trust the public profile `email` field — it is free-form
+    // user-supplied text that anyone can set to an address they do not control
+    // (e.g. a corporate domain they have no access to). The account email is
+    // resolved exclusively from the `/user/emails` endpoint, where GitHub
+    // reports per-address verification state. This is what allows JIT domain
+    // provisioning to rely on `email_verified`.
+    let emails_url = format!("{user_url}/emails");
+    let verified_email = fetch_user_emails(access_token, &emails_url)
+        .await
+        .map_or_else(
             |_| {
                 // If fetching emails fails, log the error and fall back to noreply
                 console_log!(
@@ -201,15 +208,23 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
                 None
             },
             |emails| find_primary_email(&emails),
-        )
-    } else {
-        github_user.email.clone()
-    };
+        );
+
+    let (email, email_verified) = verified_email.map_or_else(
+        || {
+            (
+                format!("{}@users.noreply.github.com", github_user.login),
+                false,
+            )
+        },
+        |email| (email, true),
+    );
 
     Ok(NormalizedUser {
         provider: "github".to_string(),
         provider_id: github_user.id.to_string(),
-        email: email.unwrap_or_else(|| format!("{}@users.noreply.github.com", github_user.login)),
+        email,
+        email_verified,
         name: Some(
             github_user
                 .name

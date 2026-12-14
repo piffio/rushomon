@@ -96,6 +96,11 @@ pub struct NormalizedUser {
     pub provider: String,
     pub provider_id: String,
     pub email: String,
+    /// Whether the provider has verified that the user controls this email
+    /// address. Domain-based JIT provisioning must only apply when true —
+    /// unverified addresses (e.g. GitHub's free-form public profile email)
+    /// can be claimed arbitrarily and are not proof of domain membership.
+    pub email_verified: bool,
     pub name: Option<String>,
     pub avatar_url: Option<String>,
 }

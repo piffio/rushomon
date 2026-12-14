@@ -206,6 +206,25 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
                 return Ok(Response::empty()?.with_status(302).with_headers(headers));
             }
 
+            // Organization is at its tier member cap — JIT join blocked
+            if error_msg.contains("ORG_MEMBER_LIMIT") {
+                let frontend_url = get_frontend_url(&ctx.env);
+                let redirect_url = format!("{frontend_url}/login?error=org_member_limit");
+                let headers = Headers::new();
+                headers.set("Location", &redirect_url)?;
+                return Ok(Response::empty()?.with_status(302).with_headers(headers));
+            }
+
+            // User has no valid membership anywhere (e.g. removed from their
+            // only org) — they need a new invitation to get back in
+            if error_msg.contains("NO_ORG_MEMBERSHIP") {
+                let frontend_url = get_frontend_url(&ctx.env);
+                let redirect_url = format!("{frontend_url}/login?error=no_org_membership");
+                let headers = Headers::new();
+                headers.set("Location", &redirect_url)?;
+                return Ok(Response::empty()?.with_status(302).with_headers(headers));
+            }
+
             // Check if email is already used by different provider
             if error_msg.contains("EMAIL_ALREADY_USED") {
                 let frontend_url = get_frontend_url(&ctx.env);
@@ -232,13 +251,7 @@ pub async fn handle_oauth_callback(req: Request, ctx: RouteContext<()>) -> Resul
     let claims = auth::session::validate_jwt(&result.tokens.access_token, &jwt_secret)?;
 
     // Store session in KV
-    auth::session::store_session(
-        &kv,
-        &claims.session_id,
-        &result.user.id,
-        &result.user.org_id,
-    )
-    .await?;
+    auth::session::store_session(&kv, &claims.session_id, &result.user.id, &result.org.id).await?;
 
     // Get frontend URL and determine scheme
     let frontend_url = get_frontend_url(&ctx.env);

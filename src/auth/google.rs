@@ -11,6 +11,14 @@ pub struct GoogleTokenResponse {
 pub struct GoogleUser {
     pub sub: String,
     pub email: Option<String>,
+    /// Google reports whether the user controls this address. Absent or false
+    /// means unverified — domain-based JIT provisioning must not apply.
+    #[serde(default)]
+    pub email_verified: bool,
+    /// Google Workspace hosted domain. Present only for Workspace accounts;
+    /// retained for future stricter JIT policies.
+    #[allow(dead_code)]
+    pub hd: Option<String>,
     pub name: Option<String>,
     pub picture: Option<String>,
 }
@@ -101,6 +109,7 @@ pub async fn fetch_user(access_token: &str, user_url: &str) -> Result<Normalized
         provider: "google".to_string(),
         provider_id: google_user.sub,
         email,
+        email_verified: google_user.email_verified,
         name: google_user.name,
         avatar_url: google_user.picture,
     })

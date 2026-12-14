@@ -2,8 +2,8 @@
 ///
 /// Handles org limit enforcement and member limit checks.
 /// Orchestrates `BillingRepository` and `OrgRepository`.
-use crate::models::{OrgMember, Organization, Tier};
-use crate::repositories::{BillingRepository, LinkRepository, OrgRepository};
+use crate::models::{OrgDomain, OrgMember, Organization, Tier};
+use crate::repositories::{BillingRepository, LinkRepository, OrgDomainRepository, OrgRepository};
 use crate::utils::AppError;
 use chrono::Datelike;
 use worker::d1::D1Database;
@@ -15,6 +15,11 @@ pub struct OrgSettings {
     pub forward_query_params: bool,
     pub exclude_ambiguous_chars: bool,
 }
+
+/// Maximum number of org domains (verified or pending) per organization.
+/// Pending domains can trigger external DNS lookups on list, so the count
+/// must stay bounded.
+pub const MAX_ORG_DOMAINS_PER_ORG: usize = 10;
 
 /// Service for organization-related business logic
 #[derive(Default)]
@@ -259,6 +264,27 @@ impl OrgService {
         }
 
         repo.remove_member(db, org_id, target_user_id).await?;
+
+        // Tombstone: record the removal so domain-based JIT provisioning does
+        // not silently re-add the user on their next sign-in. Owners/admins
+        // can lift the block explicitly; a new invitation also overrides it.
+        if let Ok(Some(target_user)) = crate::repositories::UserRepository::new()
+            .get_user_by_id(db, target_user_id)
+            .await
+            && let Err(e) = repo
+                .add_exclusion(db, org_id, target_user_id, &target_user.email, requester_id)
+                .await
+        {
+            worker::console_log!(
+                "{}",
+                serde_json::json!({
+                    "event": "member_exclusion_record_failed",
+                    "org_id": org_id,
+                    "level": "warn",
+                    "error": e.to_string(),
+                })
+            );
+        }
         Ok(())
     }
 
@@ -622,4 +648,247 @@ impl OrgService {
         repo.delete(db, org_id).await?;
         Ok(())
     }
+
+    // ─── Member Exclusions (JIT tombstones) ─────────────────────────────────────
+
+    /// List members blocked from automatic re-joining (owner/admin only).
+    pub async fn list_exclusions(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<crate::models::OrgMemberExclusion>, AppError> {
+        self.require_owner_or_admin(
+            db,
+            org_id,
+            user_id,
+            "Only org owners and admins can view member exclusions",
+        )
+        .await?;
+        Ok(OrgRepository::new().list_exclusions(db, org_id).await?)
+    }
+
+    /// Remove a member exclusion, restoring automatic JIT provisioning for
+    /// that user on their next sign-in (owner/admin only).
+    pub async fn remove_exclusion(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        target_user_id: &str,
+    ) -> Result<(), AppError> {
+        self.require_owner_or_admin(
+            db,
+            org_id,
+            user_id,
+            "Only org owners and admins can manage member exclusions",
+        )
+        .await?;
+        OrgRepository::new()
+            .remove_exclusion(db, org_id, target_user_id)
+            .await?;
+        Ok(())
+    }
+
+    // ─── Organization Domains (JIT provisioning) ──────────────────────────────
+
+    /// Ensure the caller may manage domains for this org: owner/admin role and
+    /// a Business-or-above tier (domain-based provisioning is a Business feature).
+    async fn require_domain_management(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<(), AppError> {
+        self.require_owner_or_admin(
+            db,
+            org_id,
+            user_id,
+            "Only org owners and admins can manage domains",
+        )
+        .await?;
+
+        let repo = OrgRepository::new();
+        let org = repo
+            .get_by_id(db, org_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Organization not found".to_string()))?;
+
+        let tier = self.get_org_tier(db, &org).await;
+        if !matches!(tier, Tier::Business | Tier::Unlimited) {
+            return Err(AppError::Forbidden(
+                "Domain verification requires a Business plan or above.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// List an org's domains (any member may view). Each domain is augmented with
+    /// a best-effort `is_cloudflare` flag for unverified domains, computed
+    /// server-side so the browser stays within its content-security policy.
+    pub async fn list_domains(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<OrgDomainWithStatus>, AppError> {
+        let org_repo = OrgRepository::new();
+        let member = org_repo.get_member(db, org_id, user_id).await?;
+        let Some(member) = member else {
+            return Err(AppError::NotFound("Organization not found".to_string()));
+        };
+        // Verification tokens and the Cloudflare hint are only useful to
+        // members who can act on them; plain members see status without the
+        // secret, and cannot trigger external DNS lookups through this endpoint.
+        let can_manage = matches!(member.role.as_str(), "owner" | "admin");
+
+        let domains = OrgDomainRepository::new().list_by_org(db, org_id).await?;
+
+        let mut out = Vec::with_capacity(domains.len());
+        for mut domain in domains {
+            // Only pending domains surface the "Open Cloudflare" shortcut, so
+            // skip the extra DNS lookup for already-verified ones.
+            let is_cloudflare = if can_manage && !domain.is_verified {
+                crate::utils::dns::is_cloudflare_domain(&domain.domain).await
+            } else {
+                false
+            };
+            if !can_manage {
+                domain.verification_token = None;
+            }
+            out.push(OrgDomainWithStatus {
+                domain,
+                is_cloudflare,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Add a domain verification challenge to an org. Returns the created
+    /// challenge and the TXT record the admin must publish.
+    pub async fn add_domain_challenge(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        domain: &str,
+    ) -> Result<(OrgDomain, String), AppError> {
+        self.require_domain_management(db, org_id, user_id).await?;
+
+        let domain =
+            crate::utils::validation::validate_org_domain(domain).map_err(AppError::BadRequest)?;
+
+        let domain_repo = OrgDomainRepository::new();
+        if let Some(record) = domain_repo.get_by_domain(db, &domain).await?
+            && record.is_verified
+        {
+            return Err(AppError::Conflict(
+                "Domain is already verified by an organization".to_string(),
+            ));
+        }
+
+        // Cap the number of domains per org — each pending domain can trigger
+        // external DNS lookups on list, so unbounded growth is an availability risk.
+        let existing = domain_repo.list_by_org(db, org_id).await?;
+        if existing.len() >= MAX_ORG_DOMAINS_PER_ORG {
+            return Err(AppError::BadRequest(format!(
+                "Organization domain limit reached ({MAX_ORG_DOMAINS_PER_ORG})"
+            )));
+        }
+
+        let token = uuid::Uuid::new_v4().to_string().replace('-', "");
+        let org_domain = domain_repo
+            .add_challenge(db, org_id, &domain, &token)
+            .await?;
+        let verification_record = format!("rushomon-verification={token}");
+        Ok((org_domain, verification_record))
+    }
+
+    /// Verify DNS ownership of an org domain by checking its TXT record.
+    pub async fn verify_domain(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        domain: &str,
+    ) -> Result<(), AppError> {
+        self.require_domain_management(db, org_id, user_id).await?;
+
+        let domain =
+            crate::utils::validation::validate_org_domain(domain).map_err(AppError::BadRequest)?;
+
+        let domain_repo = OrgDomainRepository::new();
+        let record = domain_repo
+            .get_by_domain(db, &domain)
+            .await?
+            .ok_or_else(|| {
+                AppError::BadRequest(format!(
+                    "DNS record for {domain} not found or incorrect. Please check your DNS settings and try again in a few minutes."
+                ))
+            })?;
+
+        if record.org_id != org_id {
+            return Err(AppError::Forbidden(
+                "Domain does not belong to this organization".to_string(),
+            ));
+        }
+
+        let token = record.verification_token.clone().ok_or_else(|| {
+            AppError::BadRequest("No verification token found for this domain".to_string())
+        })?;
+
+        if !crate::utils::dns::verify_dns_txt(&domain, &token).await? {
+            return Err(AppError::BadRequest(format!(
+                "DNS record for {domain} not found or incorrect. Please check your DNS settings and try again in a few minutes."
+            )));
+        }
+
+        // Verification is scoped atomically to this exact challenge row. If
+        // another org verified the same domain first, the partial unique index
+        // makes this update fail with a constraint violation.
+        match domain_repo.mark_verified(db, &record.id, &token).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AppError::Conflict(
+                "Domain verification state changed — please try again".to_string(),
+            )),
+            Err(e) if e.to_string().contains("UNIQUE constraint failed") => Err(
+                AppError::Conflict("Domain is already verified by an organization".to_string()),
+            ),
+            Err(e) => Err(AppError::Internal(e.to_string())),
+        }
+    }
+
+    /// Remove a domain from an org.
+    ///
+    /// Unlike add/verify, deletion does not require a Business tier — an org
+    /// that downgraded must always be able to disable domain provisioning.
+    pub async fn delete_domain(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        domain: &str,
+    ) -> Result<(), AppError> {
+        self.require_owner_or_admin(
+            db,
+            org_id,
+            user_id,
+            "Only org owners and admins can manage domains",
+        )
+        .await?;
+        let domain =
+            crate::utils::validation::validate_org_domain(domain).map_err(AppError::BadRequest)?;
+        OrgDomainRepository::new()
+            .delete(db, org_id, &domain)
+            .await?;
+        Ok(())
+    }
+}
+
+/// An org domain augmented with a server-computed Cloudflare-nameserver hint.
+#[derive(serde::Serialize)]
+pub struct OrgDomainWithStatus {
+    #[serde(flatten)]
+    pub domain: OrgDomain,
+    pub is_cloudflare: bool,
 }

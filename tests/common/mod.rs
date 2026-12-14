@@ -618,3 +618,272 @@ pub fn make_subscription_revoked_payload(
         }
     })
 }
+
+// ─── JIT provisioning test harness ───────────────────────────────────────────
+
+/// Resolve the D1 database name from wrangler.toml.
+///
+/// CI renames the database (`rushomon-test`) while local setups keep the
+/// example name (`rushomon`), so the name must be read from the config rather
+/// than hardcoded — otherwise every SQL seeding helper silently fails.
+fn d1_database_name() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wrangler.toml");
+    if let Ok(contents) = std::fs::read_to_string(path) {
+        for line in contents.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("database_name") {
+                if let Some((_, value)) = rest.split_once('=') {
+                    return value.trim().trim_matches('"').to_string();
+                }
+            }
+        }
+    }
+    "rushomon".to_string()
+}
+
+/// Run a SQL statement against the local test D1 database via wrangler.
+/// Returns false if wrangler is unavailable or the command fails.
+pub fn d1_execute(sql: &str) -> bool {
+    std::process::Command::new("wrangler")
+        .args([
+            "d1",
+            "execute",
+            &d1_database_name(),
+            "--local",
+            "--command",
+            sql,
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Run a read-only SQL query against the local test D1 database and return
+/// the result rows as JSON values. Returns `None` if wrangler is unavailable
+/// or the output cannot be parsed.
+pub fn d1_query(sql: &str) -> Option<Vec<Value>> {
+    let output = std::process::Command::new("wrangler")
+        .args([
+            "d1",
+            "execute",
+            &d1_database_name(),
+            "--local",
+            "--command",
+            sql,
+            "--json",
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let parsed: Value = serde_json::from_slice(&output.stdout).ok()?;
+    parsed.as_array()?.first()?["results"].as_array().cloned()
+}
+
+/// The mock OAuth server's base URL (must match run-integration-tests.sh).
+pub const MOCK_OAUTH_URL: &str = "http://localhost:9999";
+
+/// Pin the exact identity the mock OAuth server returns for a provider.
+/// See `TestUserOverride` in src/bin/mock_oauth_server.rs.
+pub async fn set_mock_oauth_identity(override_spec: &Value) {
+    let response = test_client()
+        .post(format!("{}/test/set-next-user", MOCK_OAUTH_URL))
+        .json(override_spec)
+        .send()
+        .await
+        .expect("failed to reach mock OAuth server");
+    assert_eq!(
+        response.status(),
+        StatusCode::NO_CONTENT,
+        "set-next-user should return 204"
+    );
+}
+
+/// Clear all pinned mock OAuth identities.
+pub async fn clear_mock_oauth_overrides() {
+    let _ = test_client()
+        .post(format!("{}/test/clear-overrides", MOCK_OAUTH_URL))
+        .send()
+        .await;
+}
+
+/// Pin a GitHub identity whose verified email list contains exactly one
+/// verified primary address — the common case for JIT tests.
+pub async fn set_mock_github_identity(id: i64, login: &str, email: &str) {
+    set_mock_oauth_identity(&json!({
+        "provider": "github",
+        "id": id,
+        "login": login,
+        "profile_email": email,
+        "emails": [{ "email": email, "verified": true, "primary": true }],
+    }))
+    .await;
+}
+
+/// Perform a full GitHub OAuth sign-in against the worker and return a client
+/// carrying the access cookie, plus the raw access token for claim inspection.
+///
+/// Unlike `create_mock_oauth_user_client` this does not wait for a second
+/// boundary — identity uniqueness is the caller's responsibility (typically
+/// via `set_mock_oauth_identity`).
+pub async fn sign_in_with_github() -> (Client, String) {
+    let client = test_client();
+    let authorize_response = client
+        .get(format!("{}/api/auth/github", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert!(authorize_response.status().is_redirection());
+    let authorize_url = authorize_response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("OAuth authorize response should include a location")
+        .to_string();
+    let state = url::Url::parse(&authorize_url)
+        .ok()
+        .and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "state")
+                .map(|(_, value)| value.into_owned())
+        })
+        .expect("OAuth authorize URL should include a state");
+    let code = format!("mock-gh-code-{state}");
+    let callback_url = format!(
+        "{}/api/auth/callback?code={}&state={}",
+        BASE_URL,
+        urlencoding::encode(&code),
+        urlencoding::encode(&state)
+    );
+    let callback_response = client.get(callback_url).send().await.unwrap();
+    let access_cookie = callback_response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("rushomon_access="))
+        .map(str::to_string);
+    let Some(access_cookie) = access_cookie else {
+        panic!(
+            "OAuth callback should set an access cookie (status {})",
+            callback_response.status()
+        );
+    };
+    let token = access_cookie
+        .trim_start_matches("rushomon_access=")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::COOKIE,
+        format!("rushomon_access={token}").parse().unwrap(),
+    );
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+        .build()
+        .unwrap();
+    (client, token)
+}
+
+/// Perform a full GitHub OAuth sign-in attempt and return the raw callback
+/// response without asserting on cookies — used for sign-in blocking tests
+/// where no cookie is issued.
+pub async fn attempt_github_sign_in() -> Response {
+    let client = test_client();
+    let authorize_response = client
+        .get(format!("{}/api/auth/github", BASE_URL))
+        .send()
+        .await
+        .unwrap();
+    assert!(authorize_response.status().is_redirection());
+    let authorize_url = authorize_response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("OAuth authorize response should include a location")
+        .to_string();
+    let state = url::Url::parse(&authorize_url)
+        .ok()
+        .and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "state")
+                .map(|(_, value)| value.into_owned())
+        })
+        .expect("OAuth authorize URL should include a state");
+    let code = format!("mock-gh-code-{state}");
+    let callback_url = format!(
+        "{}/api/auth/callback?code={}&state={}",
+        BASE_URL,
+        urlencoding::encode(&code),
+        urlencoding::encode(&state)
+    );
+    client.get(callback_url).send().await.unwrap()
+}
+
+/// Decode the payload of a JWT without verifying the signature (tests only).
+pub fn decode_jwt_payload(token: &str) -> Value {
+    use base64::Engine;
+    let payload_segment = token.split('.').nth(1).expect("JWT payload segment");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload_segment)
+        .expect("JWT payload should be valid base64url");
+    serde_json::from_slice(&bytes).expect("JWT payload should be valid JSON")
+}
+
+/// Seed a verified org domain row directly into D1, bypassing DNS.
+/// Uses unique ids derived from the domain.
+pub fn seed_verified_org_domain(org_id: &str, domain: &str) -> bool {
+    let id = format!("seed-{}", domain.replace('.', "-"));
+    d1_execute(&format!(
+        "INSERT INTO org_domains (id, org_id, domain, verification_method, verification_token, is_verified, created_at, verified_at)          VALUES ('{id}', '{org_id}', '{domain}', 'dns', 'seedtoken', 1, 1, 1)"
+    ))
+}
+
+/// Seed a "corporate" organization directly in D1 for JIT tests: a dedicated
+/// billing account at the given tier, the org linked to it, and the test admin
+/// user ("1000") as owner member. Returns the org id, or `None` if wrangler is
+/// unavailable.
+///
+/// Seeding in SQL (rather than POST /api/orgs) avoids the create-org endpoint's
+/// side effect of re-pointing the caller's shared session to the new org.
+pub fn seed_corp_org(suffix: &str, tier: &str) -> Option<String> {
+    let org_id = format!("jitorg-{suffix}");
+    let ba_id = format!("jitba-{suffix}");
+    let admin_id = get_test_user_id();
+    let ok = d1_execute(&format!(
+        "INSERT INTO billing_accounts (id, owner_user_id, tier, created_at)          VALUES ('{ba_id}', '{admin_id}', '{tier}', 1);          INSERT INTO organizations (id, name, slug, created_at, created_by, billing_account_id)          VALUES ('{org_id}', 'JIT Corp {suffix}', 'jitorg-{suffix}', 1, '{admin_id}', '{ba_id}');          INSERT INTO org_members (org_id, user_id, role, joined_at)          VALUES ('{org_id}', '{admin_id}', 'owner', 1)"
+    ));
+    ok.then_some(org_id)
+}
+
+/// Count membership rows for a user in an org directly in D1.
+pub fn count_membership(org_id: &str, user_id: &str) -> i64 {
+    d1_query(&format!(
+        "SELECT COUNT(*) as count FROM org_members WHERE org_id = '{org_id}' AND user_id = '{user_id}'"
+    ))
+    .and_then(|rows| rows.first()?["count"].as_i64())
+    .unwrap_or(-1)
+}
+
+/// Look up a user id by email in D1.
+pub fn get_user_id_by_email(email: &str) -> Option<String> {
+    d1_query(&format!("SELECT id FROM users WHERE email = '{email}'"))
+        .and_then(|rows| rows.first()?["id"].as_str().map(str::to_string))
+}
+
+/// Get a member's role in an org directly from D1.
+pub fn get_member_role(org_id: &str, user_id: &str) -> Option<String> {
+    d1_query(&format!(
+        "SELECT role FROM org_members WHERE org_id = '{org_id}' AND user_id = '{user_id}'"
+    ))
+    .and_then(|rows| rows.first()?["role"].as_str().map(str::to_string))
+}

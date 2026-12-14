@@ -27,8 +27,10 @@ use axum::{
 use hex; // Add hex crate for formatting
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 // Atomic counter for generating unique user IDs (shared across providers)
 static USER_COUNTER: AtomicU64 = AtomicU64::new(1000);
@@ -58,6 +60,80 @@ struct TokenRequest {
     redirect_uri: String,
     #[serde(default)]
     grant_type: String,
+}
+
+// ─── Test-controlled identity overrides ─────────────────────────────────────
+//
+// Tests can pin the exact identity returned by the next user-profile fetches
+// via POST /test/set-next-user. This enables deterministic repeat sign-in of
+// the same user and unverified-email scenarios. Overrides are sticky until
+// replaced or cleared with POST /test/clear-overrides.
+
+#[derive(Debug, Clone, Deserialize)]
+struct TestEmailEntry {
+    email: String,
+    verified: bool,
+    primary: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+struct TestUserOverride {
+    provider: String,
+    // GitHub profile fields (GET /user)
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    login: Option<String>,
+    /// Free-form public profile email — untrusted, mirrors real GitHub semantics.
+    #[serde(default)]
+    profile_email: Option<String>,
+    /// Entries for GET /user/emails — the verified-email source of truth.
+    #[serde(default)]
+    emails: Option<Vec<TestEmailEntry>>,
+    // Google profile fields (GET userinfo)
+    #[serde(default)]
+    sub: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    email_verified: Option<bool>,
+    #[serde(default)]
+    hd: Option<String>,
+    // Shared
+    #[serde(default)]
+    name: Option<String>,
+}
+
+static OVERRIDES: LazyLock<Mutex<HashMap<String, TestUserOverride>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn hash_for_log(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    hex::encode(hasher.finalize())[..12].to_string()
+}
+
+/// POST /test/set-next-user — pin the identity returned for a provider.
+async fn set_next_user(Json(override_user): Json<TestUserOverride>) -> impl IntoResponse {
+    let provider = override_user.provider.clone();
+    println!(
+        "[Mock OAuth/Test] Pinning {} identity (id_hash={})",
+        provider,
+        hash_for_log(&format!(
+            "{:?}{:?}{:?}",
+            override_user.id, override_user.sub, override_user.login
+        ))
+    );
+    OVERRIDES.lock().unwrap().insert(provider, override_user);
+    StatusCode::NO_CONTENT
+}
+
+/// POST /test/clear-overrides — remove all pinned identities.
+async fn clear_overrides() -> impl IntoResponse {
+    OVERRIDES.lock().unwrap().clear();
+    println!("[Mock OAuth/Test] Cleared all identity overrides");
+    StatusCode::NO_CONTENT
 }
 
 // ─── GitHub handlers ─────────────────────────────────────────────────────────
@@ -119,6 +195,23 @@ async fn github_token(Json(request): Json<TokenRequest>) -> impl IntoResponse {
 
 /// GET /github/api/user
 async fn github_user() -> impl IntoResponse {
+    if let Some(ovr) = OVERRIDES.lock().unwrap().get("github").cloned() {
+        let login = ovr
+            .login
+            .clone()
+            .unwrap_or_else(|| "gh-override-user".to_string());
+        return Json(GitHubUser {
+            id: ovr.id.unwrap_or(4242),
+            login,
+            email: ovr.profile_email.clone(),
+            name: ovr
+                .name
+                .clone()
+                .or_else(|| Some("GitHub Override User".to_string())),
+            avatar_url: Some("https://avatars.githubusercontent.com/u/0".to_string()),
+        });
+    }
+
     let user_id = USER_COUNTER.fetch_add(1, Ordering::SeqCst);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -153,6 +246,49 @@ async fn github_user() -> impl IntoResponse {
     Json(user)
 }
 
+#[derive(Debug, Serialize)]
+struct GitHubEmail {
+    email: String,
+    verified: bool,
+    primary: bool,
+    visibility: Option<String>,
+}
+
+/// GET /github/api/user/emails
+///
+/// The worker now resolves account emails exclusively from this endpoint
+/// (the public profile email field is untrusted free-form text). Default
+/// behavior returns a freshly generated verified primary address so existing
+/// tests are unaffected; tests can pin exact contents via /test/set-next-user.
+async fn github_user_emails() -> impl IntoResponse {
+    if let Some(ovr) = OVERRIDES.lock().unwrap().get("github").cloned() {
+        let entries = ovr.emails.clone().unwrap_or_default();
+        return Json(
+            entries
+                .into_iter()
+                .map(|e| GitHubEmail {
+                    email: e.email,
+                    verified: e.verified,
+                    primary: e.primary,
+                    visibility: Some("public".to_string()),
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    Json(vec![GitHubEmail {
+        email: format!("gh-test-{}@test.local", timestamp),
+        verified: true,
+        primary: true,
+        visibility: Some("public".to_string()),
+    }])
+}
+
 // ─── Google handlers ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize)]
@@ -166,6 +302,9 @@ struct GoogleTokenResponse {
 struct GoogleUser {
     sub: String,
     email: Option<String>,
+    email_verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hd: Option<String>,
     name: Option<String>,
     picture: Option<String>,
 }
@@ -227,6 +366,20 @@ async fn google_token(body: String) -> impl IntoResponse {
 
 /// GET /google/openidconnect/v1/userinfo
 async fn google_user() -> impl IntoResponse {
+    if let Some(ovr) = OVERRIDES.lock().unwrap().get("google").cloned() {
+        return Json(GoogleUser {
+            sub: ovr.sub.clone().unwrap_or_else(|| "4242".to_string()),
+            email: ovr.email.clone(),
+            email_verified: ovr.email_verified.unwrap_or(true),
+            hd: ovr.hd.clone(),
+            name: ovr
+                .name
+                .clone()
+                .or_else(|| Some("Google Override User".to_string())),
+            picture: Some("https://lh3.googleusercontent.com/photo.jpg".to_string()),
+        });
+    }
+
     let user_id = USER_COUNTER.fetch_add(1, Ordering::SeqCst);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -236,6 +389,8 @@ async fn google_user() -> impl IntoResponse {
     let user = GoogleUser {
         sub: format!("{}", user_id),
         email: Some(format!("google-test-{}@gmail.com", timestamp)),
+        email_verified: true,
+        hd: None,
         name: Some(format!("Google Test User {}", user_id)),
         picture: Some("https://lh3.googleusercontent.com/photo.jpg".to_string()),
     };
@@ -280,10 +435,14 @@ async fn main() {
         .route("/github/login/oauth/authorize", get(github_authorize))
         .route("/github/login/oauth/access_token", post(github_token))
         .route("/github/api/user", get(github_user))
+        .route("/github/api/user/emails", get(github_user_emails))
         // Google OAuth endpoints
         .route("/google/o/oauth2/v2/auth", get(google_authorize))
         .route("/google/token", post(google_token))
         .route("/google/openidconnect/v1/userinfo", get(google_user))
+        // Test-control endpoints
+        .route("/test/set-next-user", post(set_next_user))
+        .route("/test/clear-overrides", post(clear_overrides))
         // Health check
         .route("/health", get(health));
 
@@ -293,6 +452,7 @@ async fn main() {
     println!("  GET  /github/login/oauth/authorize");
     println!("  POST /github/login/oauth/access_token");
     println!("  GET  /github/api/user");
+    println!("  GET  /github/api/user/emails");
     println!("[Mock OAuth] Google endpoints:");
     println!("  GET  /google/o/oauth2/v2/auth");
     println!("  POST /google/token");

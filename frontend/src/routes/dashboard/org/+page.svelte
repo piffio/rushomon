@@ -10,10 +10,12 @@
   import { usageApi } from "#lib/api/usage.ts";
   import Avatar from "#lib/components/Avatar.svelte";
   import LoadingButton from "#lib/components/LoadingButton.svelte";
+  import OrgDomains from "#lib/components/OrgDomains.svelte";
   import type {
     OrgDetails,
     OrgInvitation,
     OrgMember,
+    OrgMemberExclusion,
     OrgSettings,
     OrgWithRole,
     TagAnalytics,
@@ -25,6 +27,8 @@
   const { data }: { data: PageData } = $props();
 
   let orgDetails = $state<OrgDetails | null>(null);
+  let memberExclusions = $state<OrgMemberExclusion[]>([]);
+  let unblockingUserId = $state<string | null>(null);
   let loading = $state(true);
   let error = $state("");
   let billingStatus = $state<BillingStatus | null>(null);
@@ -121,6 +125,16 @@
         return;
       }
       orgDetails = await orgsApi.getOrg(currentOrgId);
+      if (["owner", "admin"].includes(orgDetails.org.role)) {
+        try {
+          const res = await orgsApi.listMemberExclusions(currentOrgId);
+          memberExclusions = res.exclusions;
+        } catch {
+          memberExclusions = [];
+        }
+      } else {
+        memberExclusions = [];
+      }
       await loadOrgSettings(currentOrgId);
       await loadTags();
       await loadDomains(currentOrgId);
@@ -299,6 +313,24 @@
     }
   }
 
+  async function handleUnblockMember(exclusion: OrgMemberExclusion) {
+    if (!orgDetails) return;
+    unblockingUserId = exclusion.user_id;
+    actionError = "";
+    actionSuccess = "";
+    try {
+      await orgsApi.deleteMemberExclusion(orgDetails.org.id, exclusion.user_id);
+      actionSuccess = `${exclusion.email} can automatically rejoin the organization again.`;
+      await loadOrg();
+      setTimeout(() => (actionSuccess = ""), 3000);
+    } catch (e: unknown) {
+      actionError =
+        e instanceof Error ? e.message : "Failed to unblock member.";
+    } finally {
+      unblockingUserId = null;
+    }
+  }
+
   function formatDate(ts: number): string {
     return new Date(ts * 1000).toLocaleDateString(undefined, {
       year: "numeric",
@@ -315,6 +347,10 @@
   );
   // Business tier only allows team members (up to 20)
   const canInviteMembers = $derived(
+    ["business", "unlimited"].includes(orgDetails?.org.tier ?? "")
+  );
+  // Domain-based JIT provisioning is a Business+ feature
+  const isBusinessTier = $derived(
     ["business", "unlimited"].includes(orgDetails?.org.tier ?? "")
   );
 
@@ -1374,6 +1410,47 @@
         </ul>
       </div>
 
+      <!-- Blocked from auto-joining (owner or admin) -->
+      {#if canManageMembers && memberExclusions.length > 0}
+        <div class="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+          <h2 class="text-lg font-semibold text-gray-900 mb-1">
+            Blocked from auto-joining
+            <span class="text-sm font-normal text-gray-500 ml-1"
+              >({memberExclusions.length})</span
+            >
+          </h2>
+          <p class="text-sm text-gray-500 mb-4">
+            These members were removed and will not be re-added automatically
+            when they sign in with a verified domain email. Unblock to restore
+            automatic joining, or send a new invitation.
+          </p>
+          <ul class="divide-y divide-gray-100">
+            {#each memberExclusions as exclusion (exclusion.user_id)}
+              <li class="flex items-center justify-between py-3">
+                <div>
+                  <p class="text-sm font-medium text-gray-900">
+                    {exclusion.email}
+                  </p>
+                  <p class="text-xs text-gray-500">
+                    Removed on {formatDate(exclusion.created_at)}
+                  </p>
+                </div>
+                <button
+                  onclick={() => handleUnblockMember(exclusion)}
+                  disabled={unblockingUserId === exclusion.user_id}
+                  class="text-xs px-2.5 py-1 text-gray-600 hover:text-gray-900 border border-gray-300 rounded-lg transition-colors disabled:opacity-50"
+                  aria-label="Unblock member"
+                >
+                  {unblockingUserId === exclusion.user_id
+                    ? "Unblocking…"
+                    : "Unblock"}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
       <!-- Invite Card (owner or admin) -->
       {#if canManageMembers}
         <div class="bg-white rounded-xl border border-gray-200 p-6 mb-6">
@@ -1795,6 +1872,11 @@
           {/if}
         {/if}
       </div>
+
+      <!-- Domain verification (owner + Business tier only) -->
+      {#if canManageMembers && isBusinessTier}
+        <OrgDomains orgId={orgDetails.org.id} />
+      {/if}
 
       <!-- Tags Management -->
       <div class="bg-white rounded-xl border border-gray-200 p-6 mb-6">
