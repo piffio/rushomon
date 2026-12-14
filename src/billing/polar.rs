@@ -5,6 +5,13 @@ use worker::{Fetch, Headers, Method, Request, RequestInit, Result, wasm_bindgen}
 const POLAR_API_BASE: &str = "https://api.polar.sh";
 const POLAR_SANDBOX_BASE: &str = "https://sandbox-api.polar.sh";
 
+/// Pinned Polar API version (YYYY-MM). Sent as the `Polar-Version` header on
+/// every request so quarterly releases never change the contract underneath
+/// the integration. Upgrade deliberately: review the release notes, bump this
+/// constant, and update the webhook endpoint's `api_version` in Polar to match.
+/// See <https://polar.sh/docs/api-reference/2026-10/versioning>
+const POLAR_API_VERSION: &str = "2026-10";
+
 pub struct PolarClient {
     access_token: String,
     sandbox: bool,
@@ -36,6 +43,7 @@ impl PolarClient {
         headers.set("Authorization", &auth)?;
         headers.set("Content-Type", "application/json")?;
         headers.set("Accept", "application/json")?;
+        headers.set("Polar-Version", POLAR_API_VERSION)?;
 
         let mut init = RequestInit::new();
         init.with_method(Method::Post)
@@ -69,6 +77,7 @@ impl PolarClient {
         let headers = Headers::new();
         headers.set("Authorization", &auth)?;
         headers.set("Accept", "application/json")?;
+        headers.set("Polar-Version", POLAR_API_VERSION)?;
 
         let mut init = RequestInit::new();
         init.with_method(Method::Get).with_headers(headers);
