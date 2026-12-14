@@ -621,11 +621,38 @@ pub fn make_subscription_revoked_payload(
 
 // ─── JIT provisioning test harness ───────────────────────────────────────────
 
+/// Resolve the D1 database name from wrangler.toml.
+///
+/// CI renames the database (`rushomon-test`) while local setups keep the
+/// example name (`rushomon`), so the name must be read from the config rather
+/// than hardcoded — otherwise every SQL seeding helper silently fails.
+fn d1_database_name() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wrangler.toml");
+    if let Ok(contents) = std::fs::read_to_string(path) {
+        for line in contents.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("database_name") {
+                if let Some((_, value)) = rest.split_once('=') {
+                    return value.trim().trim_matches('"').to_string();
+                }
+            }
+        }
+    }
+    "rushomon".to_string()
+}
+
 /// Run a SQL statement against the local test D1 database via wrangler.
 /// Returns false if wrangler is unavailable or the command fails.
 pub fn d1_execute(sql: &str) -> bool {
     std::process::Command::new("wrangler")
-        .args(["d1", "execute", "rushomon", "--local", "--command", sql])
+        .args([
+            "d1",
+            "execute",
+            &d1_database_name(),
+            "--local",
+            "--command",
+            sql,
+        ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -642,7 +669,7 @@ pub fn d1_query(sql: &str) -> Option<Vec<Value>> {
         .args([
             "d1",
             "execute",
-            "rushomon",
+            &d1_database_name(),
             "--local",
             "--command",
             sql,
