@@ -1,0 +1,1 @@
+{"responses":{"200":{"description":"Challenge created; returns domain, token, and DNS instructions"},"401":{"description":"Unauthorized"},"403":{"description":"Owner/admin and Business+ required"},"409":{"description":"Domain already verified by an organization"}}}

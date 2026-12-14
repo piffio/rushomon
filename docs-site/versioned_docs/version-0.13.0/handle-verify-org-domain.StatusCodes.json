@@ -1,0 +1,1 @@
+{"responses":{"200":{"description":"Domain verified"},"400":{"description":"DNS record not found or incorrect"},"401":{"description":"Unauthorized"},"403":{"description":"Owner/admin and Business+ required, or domain belongs to another org"}}}

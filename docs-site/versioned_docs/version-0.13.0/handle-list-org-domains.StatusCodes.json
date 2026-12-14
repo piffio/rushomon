@@ -1,0 +1,1 @@
+{"responses":{"200":{"description":"List of org domains"},"401":{"description":"Unauthorized"},"404":{"description":"Organization not found"}}}

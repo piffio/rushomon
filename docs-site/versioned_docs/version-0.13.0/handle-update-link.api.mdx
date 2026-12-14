@@ -1,0 +1,69 @@
+---
+id: handle-update-link
+title: "Update a link"
+description: "Updates a link's normal or inline MiniJinja template destination, title, tags, expiry, UTM parameters, redirect type, or forward-query-params setting. Template links require Pro+, a 307 redirect, the restricted template subset, and the instance template host policy. Use clear_expiration=true to remove the expiration date. Updates are written to both D1 and KV"
+sidebar_label: "Update a link"
+hide_title: true
+hide_table_of_contents: true
+api: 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
+sidebar_class_name: "put api-method"
+info_path: docs/rushomon-url-shortener-api
+custom_edit_url: null
+---
+
+import MethodEndpoint from "@theme/ApiExplorer/MethodEndpoint";
+import ParamsDetails from "@theme/ParamsDetails";
+import RequestSchema from "@theme/RequestSchema";
+import StatusCodes from "@theme/StatusCodes";
+import OperationTabs from "@theme/OperationTabs";
+import TabItem from "@theme/TabItem";
+import Heading from "@theme/Heading";
+import Translate from "@docusaurus/Translate";
+
+<Heading
+  as={"h1"}
+  className={"openapi__heading"}
+  children={"Update a link"}
+>
+</Heading>
+
+<MethodEndpoint
+  method={"put"}
+  path={"/api/links/{id}"}
+  context={"endpoint"}
+>
+  
+</MethodEndpoint>
+
+
+
+Updates a link's normal or inline MiniJinja template destination, title, tags, expiry, UTM parameters, redirect type, or forward-query-params setting. Template links require Pro+, a 307 redirect, the restricted template subset, and the instance template host policy. Use clear_expiration=true to remove the expiration date. Updates are written to both D1 and KV
+
+<Heading
+  id={"request"}
+  as={"h2"}
+  className={"openapi-tabs__heading"}
+>
+  <Translate id="theme.openapi.request.title">Request</Translate>
+</Heading>
+
+<ParamsDetails
+  {...require("./handle-update-link.ParamsDetails.json")}
+>
+  
+</ParamsDetails>
+
+<RequestSchema
+  {...require("./handle-update-link.RequestSchema.json")}
+>
+  
+</RequestSchema>
+
+<StatusCodes
+  {...require("./handle-update-link.StatusCodes.json")}
+>
+  
+</StatusCodes>
+
+
+      
