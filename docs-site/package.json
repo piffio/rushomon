@@ -17,11 +17,11 @@
     "@docusaurus/preset-classic": "^3.10.2",
     "@mdx-js/react": "^3.0.0",
     "clsx": "^2.0.0",
-    "docusaurus-plugin-openapi-docs": "^5.0.2",
-    "docusaurus-theme-openapi-docs": "^5.0.2",
+    "docusaurus-plugin-openapi-docs": "^5.3.0",
+    "docusaurus-theme-openapi-docs": "^5.3.0",
     "prism-react-renderer": "^2.3.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.2",
@@ -33,6 +33,13 @@
     "node": ">=22.0"
   },
   "name": "docs-site",
+  "overrides": {
+    "js-yaml@4": "^4.3.2",
+    "serialize-javascript": "^7.1.5",
+    "tinypool": "^2.2.0",
+    "websocket-driver": "^0.8.3",
+    "yaml": "^1.10.3"
+  },
   "private": true,
   "scripts": {
     "build": "docusaurus build",
