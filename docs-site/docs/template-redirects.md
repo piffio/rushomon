@@ -96,15 +96,19 @@ then applies blacklist rules to the final redirect URL.
 
 Template redirects support inline variable expressions (`{{ }}`), scalar
 literals, comparisons, boolean operators, `if`, `for`, and `set` blocks, and
-whitespace control. List, tuple, and map literals are deliberately unsupported.
+whitespace control. When breaking a template across lines only for readability,
+use whitespace control such as `{%-` and `-%}`; otherwise formatting whitespace
+can become part of the rendered URL. List, tuple, and map literals are
+deliberately unsupported.
 The `+`, `*`, and `~` operators are also unsupported because they can
 concatenate or repeat variable-length values. The available
 filters are deliberately limited to `default`, `urlencode`, `lower`, `upper`,
 `trim`, `int`, `float`, `string`, `bool`, `round`, `length`, `join`, `first`,
 `random`, `dateformat`, `timeformat`, and `datetimeformat`. The available tests
-are `defined`, `undefined`, and `none`. `random` selects an item from a
-request-provided sequence such as repeated query parameters, and `randrange`
-generates an integer in a range:
+are `defined`, `undefined`, and `none`. The only global functions are `now()`
+and `randrange()`. `random` selects an item from a request-provided sequence
+such as repeated query parameters, and `randrange` generates an integer in a
+range:
 
 ```text
 https://example.com/?channel={{ request.query_all.channel | random }}
@@ -131,8 +135,11 @@ strings using Jiff's `strftime`-style syntax such as `%Y-%m-%d` or `%H:%M`.
 `datetimeformat` and `timeformat` also accept `iso` and `unix`. Named timezone
 conversion is not enabled; do not pass a `tz` argument. `now()` is always UTC.
 
-Template source is limited to 4 KiB, rendered output to 8 KiB, and execution to
-10,000 MiniJinja fuel units to protect redirect availability.
+Template source is limited to 4 KiB (4096 UTF-8 bytes), rendered output to 8
+KiB, and execution to 10,000 MiniJinja fuel units to protect redirect
+availability. Fuel is a conservative resource budget, not hard allocator
+isolation or a formal security boundary; the restricted language subset and
+output limits remain necessary defense-in-depth.
 
 Templates use the MiniJinja runtime. Includes, imports, template inheritance,
 asynchronous filters, custom global functions, methods, object calls, and all
@@ -147,6 +154,31 @@ record a click.
 Device-specific destinations use the same mode as the default destination. If
 a link is a template link, every configured device destination must also be a
 valid template.
+
+## Runtime enforcement, latency, and availability
+
+After rendering, Rushomon applies configured UTM parameters and forwarded
+visitor query parameters, parses the final URL, and performs one combined D1
+lookup for the link's current billing-account tier, the instance dynamic-host
+setting, and exact/domain blacklist state for that final URL. Exact blacklist
+rules therefore apply after UTM and query-parameter mutation, while domain rules
+continue to apply independently of the query string.
+
+Template links require a current Pro, Business, or Unlimited billing tier on
+every request. If an account downgrades below Pro, existing template links fail
+closed on subsequent requests. Their KV mappings are not rewritten or deleted,
+so upgrading the account again automatically restores the same template
+redirects without manual resynchronization. Static non-template links are not
+subject to this additional runtime tier check.
+
+The combined query avoids extra D1 roundtrips, but template redirects still
+depend on D1 in addition to KV. Compared with static redirects, operators should
+expect additional lookup latency and increased D1 usage/cost at high traffic
+volume. If D1 is unavailable, the policy query fails, the link row cannot be
+loaded, the final URL is blacklisted, the tier is insufficient, or the rendered
+host violates the instance policy, the visitor is sent to the standard
+not-found page and no click analytics are recorded. This fail-closed behavior
+is deliberate.
 
 ## CSV and deployment
 

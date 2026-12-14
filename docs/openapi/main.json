@@ -2027,7 +2027,7 @@
           "Links"
         ],
         "summary": "Create a link",
-        "description": "Creates a normal or inline MiniJinja template link for the authenticated organization. Template links require Pro+, a 307 redirect, and are rendered from safe request context. Respects monthly tier limits and optionally accepts a custom short code, UTM parameters, tags, expiry, and device destinations",
+        "description": "Creates a normal or inline MiniJinja template link for the authenticated organization. Template links require Pro+, a 307 redirect, the restricted template subset, and the instance template host policy. Respects monthly tier limits and optionally accepts a custom short code, UTM parameters, tags, expiry, and device destinations",
         "operationId": "handle_create_link",
         "requestBody": {
           "description": "Link creation payload",
@@ -2227,7 +2227,7 @@
           "Links"
         ],
         "summary": "Update a link",
-        "description": "Updates a link's normal or inline MiniJinja template destination, title, tags, expiry, UTM parameters, redirect type, or forward-query-params setting. Template links require Pro+, a 307 redirect. Use clear_expiration=true to remove the expiration date. Updates are written to both D1 and KV",
+        "description": "Updates a link's normal or inline MiniJinja template destination, title, tags, expiry, UTM parameters, redirect type, or forward-query-params setting. Template links require Pro+, a 307 redirect, the restricted template subset, and the instance template host policy. Use clear_expiration=true to remove the expiration date. Updates are written to both D1 and KV",
         "operationId": "handle_update_link",
         "parameters": [
           {
@@ -3610,7 +3610,7 @@
           },
           "is_template": {
             "type": "boolean",
-            "description": "Render destination URLs as inline `MiniJinja` templates."
+            "description": "Render destination URLs as inline `MiniJinja` templates using the restricted subset."
           },
           "short_code": {
             "type": [
@@ -3773,7 +3773,7 @@
           },
           "is_template": {
             "type": "boolean",
-            "description": "Whether destination URLs are rendered as inline `MiniJinja` templates."
+            "description": "Whether destination URLs are rendered as inline `MiniJinja` templates using the restricted subset."
           },
           "title": {
             "type": [
@@ -4430,7 +4430,7 @@
               "boolean",
               "null"
             ],
-            "description": "Change whether destination URLs are rendered as templates."
+            "description": "Change whether destination URLs are rendered as restricted-subset templates."
           },
           "title": {
             "type": [

@@ -80,7 +80,7 @@ pub struct Link {
     pub short_code: String,
     #[schema(example = "https://example.com/very/long/url")]
     pub destination_url: String,
-    /// Whether destination URLs are rendered as inline `MiniJinja` templates.
+    /// Whether destination URLs are rendered as inline `MiniJinja` templates using the restricted subset.
     pub is_template: bool,
     #[schema(example = "My Awesome Link")]
     pub title: Option<String>,
@@ -242,7 +242,7 @@ fn default_redirect_type() -> String {
 pub struct CreateLinkRequest {
     #[schema(example = "https://example.com/very/long/url")]
     pub destination_url: String,
-    /// Render destination URLs as inline `MiniJinja` templates.
+    /// Render destination URLs as inline `MiniJinja` templates using the restricted subset.
     #[serde(default)]
     pub is_template: bool,
     #[schema(example = "my-custom-code")]
@@ -279,7 +279,7 @@ pub struct CreateLinkRequest {
 pub struct UpdateLinkRequest {
     #[schema(example = "https://example.com/new/url")]
     pub destination_url: Option<String>,
-    /// Change whether destination URLs are rendered as templates.
+    /// Change whether destination URLs are rendered as restricted-subset templates.
     pub is_template: Option<bool>,
     #[schema(example = "Updated Title")]
     pub title: Option<String>,

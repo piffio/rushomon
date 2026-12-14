@@ -3,6 +3,7 @@
   import { PUBLIC_VITE_DOCS_URL } from "$app/env/public";
   import { linksApi, tagsApi } from "#lib/api/links.ts";
   import TagInput from "#lib/components/TagInput.svelte";
+  import TemplateDestinationInput from "#lib/components/TemplateDestinationInput.svelte";
   import type {
     CreateLinkRequest,
     Link,
@@ -23,6 +24,8 @@
 
   const DOCS_URL = PUBLIC_VITE_DOCS_URL || "https://doc.rushomon.cc";
 
+  const TEMPLATE_SOURCE_MAX_BYTES = 4096;
+  const TEMPLATE_DOCS_URL = `${DOCS_URL}/docs/template-redirects#supported-subset`;
   const TEMPLATE_VARIABLES = [
     { name: "request.url", example: "https://sho.rt/sale?ref=email" },
     { name: "request.method", example: "GET" },
@@ -53,85 +56,30 @@
     { name: "link.is_custom_domain", example: "true" }
   ];
 
-  const TEMPLATE_FUNCTIONS = [
-    {
-      name: "now()",
-      href: `${DOCS_URL}/docs/template-redirects#supported-subset`
-    },
-    {
-      name: "randrange()",
-      href: "https://docs.rs/minijinja-contrib/latest/minijinja_contrib/globals/fn.randrange.html"
-    }
+  const TEMPLATE_FUNCTIONS = [{ name: "now()" }, { name: "randrange()" }];
+  const TEMPLATE_TESTS = [
+    { name: "defined" },
+    { name: "undefined" },
+    { name: "none" }
   ];
   const TEMPLATE_FILTERS = [
-    {
-      name: "default",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.default.html"
-    },
-    {
-      name: "urlencode",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.urlencode.html"
-    },
-    {
-      name: "lower",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.lower.html"
-    },
-    {
-      name: "upper",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.upper.html"
-    },
-    {
-      name: "trim",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.trim.html"
-    },
-    {
-      name: "int",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.int.html"
-    },
-    {
-      name: "float",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.float.html"
-    },
-    {
-      name: "string",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.string.html"
-    },
-    {
-      name: "bool",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.bool.html"
-    },
-    {
-      name: "round",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.round.html"
-    },
-    {
-      name: "length",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.length.html"
-    },
-    {
-      name: "join",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.join.html"
-    },
-    {
-      name: "first",
-      href: "https://docs.rs/minijinja/latest/minijinja/filters/fn.first.html"
-    },
-    {
-      name: "random",
-      href: `${DOCS_URL}/docs/template-redirects#supported-subset`
-    },
-    {
-      name: "dateformat",
-      href: "https://docs.rs/minijinja-contrib/latest/minijinja_contrib/filters/fn.dateformat.html"
-    },
-    {
-      name: "timeformat",
-      href: "https://docs.rs/minijinja-contrib/latest/minijinja_contrib/filters/fn.timeformat.html"
-    },
-    {
-      name: "datetimeformat",
-      href: "https://docs.rs/minijinja-contrib/latest/minijinja_contrib/filters/fn.datetimeformat.html"
-    }
+    { name: "default" },
+    { name: "urlencode" },
+    { name: "lower" },
+    { name: "upper" },
+    { name: "trim" },
+    { name: "int" },
+    { name: "float" },
+    { name: "string" },
+    { name: "bool" },
+    { name: "round" },
+    { name: "length" },
+    { name: "join" },
+    { name: "first" },
+    { name: "random" },
+    { name: "dateformat" },
+    { name: "timeformat" },
+    { name: "datetimeformat" }
   ];
 
   type LinkType = "web" | "email";
@@ -231,6 +179,15 @@
   const hasDeviceUrls = $derived(
     !!(iosUrl.trim() || androidUrl.trim() || desktopUrl.trim())
   );
+
+  const utf8Encoder = new TextEncoder();
+  const templateSourceByteCount = $derived(
+    utf8Encoder.encode(destinationUrl.trim()).length
+  );
+
+  function utf8ByteLength(value: string): number {
+    return utf8Encoder.encode(value).length;
+  }
 
   function buildPreviewUrl(): string {
     if (!destinationUrl) return "";
@@ -447,6 +404,24 @@
     }
   }
 
+  function validateTemplateSourceSizes(): boolean {
+    if (!isTemplate) return true;
+
+    const templateDestinations: Array<[string, string]> = [
+      ["Destination template", destinationUrl],
+      ["iOS template", iosUrl],
+      ["Android template", androidUrl],
+      ["Desktop template", desktopUrl]
+    ];
+    for (const [label, template] of templateDestinations) {
+      if (utf8ByteLength(template.trim()) > TEMPLATE_SOURCE_MAX_BYTES) {
+        error = `${label} exceeds the ${TEMPLATE_SOURCE_MAX_BYTES}-byte template source limit.`;
+        return false;
+      }
+    }
+    return true;
+  }
+
   function validateFixedTemplateOrigins(): boolean {
     if (!isTemplate || templateDynamicHostsEnabled) return true;
 
@@ -500,7 +475,10 @@
         destination = destinationUrl.trim();
       }
 
-      if (!isEmail && !validateFixedTemplateOrigins()) {
+      if (
+        !isEmail &&
+        (!validateTemplateSourceSizes() || !validateFixedTemplateOrigins())
+      ) {
         return;
       }
 
@@ -877,18 +855,51 @@
               {isTemplate ? "Destination Template" : "Destination URL"}
               <span class="text-red-500">*</span>
             </label>
-            <input
-              id="destination-url"
-              type={isTemplate ? "text" : "url"}
-              bind:value={destinationUrl}
-              oninput={handleDestinationInput}
-              required
-              placeholder={isTemplate
-                ? "https://example.com/search?q={{ request.query.q | urlencode }}"
-                : "https://example.com/very/long/url"}
-              class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
-              disabled={loading}
-            />
+            {#if isTemplate}
+              <textarea
+                id="destination-url"
+                bind:value={destinationUrl}
+                required
+                rows="5"
+                spellcheck="false"
+                aria-describedby="destination-template-byte-count"
+                placeholder={"https://example.com/search?q={{ request.query.q | urlencode }}"}
+                class="w-full resize-y rounded-lg border border-gray-300 px-4 py-2 font-mono text-sm leading-6 focus:border-transparent focus:ring-2 focus:ring-orange-500 disabled:bg-gray-100"
+                disabled={loading}
+              ></textarea>
+              <div
+                id="destination-template-byte-count"
+                class="mt-1 flex items-center justify-between gap-3 text-xs"
+              >
+                <span class="text-gray-500">
+                  Multiline source is preserved; use whitespace control for
+                  formatting-only line breaks.
+                </span>
+                <span
+                  class={templateSourceByteCount > TEMPLATE_SOURCE_MAX_BYTES
+                    ? "font-semibold text-red-600"
+                    : "text-gray-500"}
+                >
+                  {templateSourceByteCount}/{TEMPLATE_SOURCE_MAX_BYTES} UTF-8 bytes
+                </span>
+              </div>
+              {#if templateSourceByteCount > TEMPLATE_SOURCE_MAX_BYTES}
+                <p class="mt-1 text-xs font-medium text-red-600">
+                  Template source exceeds the server-side size limit.
+                </p>
+              {/if}
+            {:else}
+              <input
+                id="destination-url"
+                type="url"
+                bind:value={destinationUrl}
+                oninput={handleDestinationInput}
+                required
+                placeholder="https://example.com/very/long/url"
+                class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent"
+                disabled={loading}
+              />
+            {/if}
             {#if isTemplate}
               <div
                 class="mt-3 overflow-hidden rounded-xl border border-gray-200 bg-gray-50"
@@ -913,7 +924,7 @@
                       </p>
                     </div>
                     <a
-                      href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
+                      href={TEMPLATE_DOCS_URL}
                       target="_blank"
                       rel="noopener noreferrer"
                       class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
@@ -937,6 +948,10 @@
                   </div>
                   <p class="mt-1 text-xs leading-5 text-gray-600">
                     Build a destination using data from each visitor request.
+                    Inline expressions, scalar values, comparisons, boolean
+                    operators, and if/for/set blocks can be combined with the
+                    supported functions, tests, and filters below. Unsupported
+                    MiniJinja features are rejected when saving.
                   </p>
                   <code
                     class="mt-2 block overflow-x-auto rounded-lg bg-gray-900 px-3 py-2 font-mono text-xs leading-5 text-gray-100"
@@ -947,6 +962,7 @@
                       Dynamic template hosts are disabled on this instance.
                       Start each template with a fixed HTTP/HTTPS origin;
                       expressions may appear after the first '/', '?', or '#'.
+                      Instance admins control this policy in Instance Settings.
                     </p>
                   {/if}
                 </div>
@@ -1008,10 +1024,10 @@
                         <p
                           class="text-[11px] font-semibold uppercase tracking-wide text-gray-500"
                         >
-                          Functions
+                          Functions &amp; tests
                         </p>
                         <a
-                          href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
+                          href={TEMPLATE_DOCS_URL}
                           target="_blank"
                           rel="noopener noreferrer"
                           class="text-[11px] font-medium text-emerald-700 hover:underline"
@@ -1023,13 +1039,13 @@
                         </a>
                       </div>
                       <div class="mt-2 flex flex-wrap gap-1.5">
-                        {#each TEMPLATE_FUNCTIONS as templateFunction (templateFunction.name)}
+                        {#each [...TEMPLATE_FUNCTIONS, ...TEMPLATE_TESTS] as templateFunction (templateFunction.name)}
                           <a
-                            href={templateFunction.href}
+                            href={TEMPLATE_DOCS_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                             class="rounded-md border border-gray-200 bg-white px-1.5 py-1 font-mono text-[11px] text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:underline"
-                            title={`Read documentation for ${templateFunction.name}`}
+                            title={`Read the supported-subset documentation for ${templateFunction.name}`}
                           >
                             {templateFunction.name}
                             <span class="sr-only">(opens in a new tab)</span>
@@ -1042,10 +1058,10 @@
                         <p
                           class="text-[11px] font-semibold uppercase tracking-wide text-gray-500"
                         >
-                          Useful filters
+                          Filters
                         </p>
                         <a
-                          href={`${DOCS_URL}/docs/template-redirects#supported-subset`}
+                          href={TEMPLATE_DOCS_URL}
                           target="_blank"
                           rel="noopener noreferrer"
                           class="text-[11px] font-medium text-violet-700 hover:underline"
@@ -1059,11 +1075,11 @@
                       <div class="mt-2 flex flex-wrap gap-1.5">
                         {#each TEMPLATE_FILTERS as templateFilter (templateFilter.name)}
                           <a
-                            href={templateFilter.href}
+                            href={TEMPLATE_DOCS_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                             class="rounded-md border border-gray-200 bg-white px-1.5 py-1 font-mono text-[11px] text-violet-700 hover:border-violet-300 hover:bg-violet-50 hover:underline"
-                            title={`Read documentation for ${templateFilter.name}`}
+                            title={`Read the supported-subset documentation for ${templateFilter.name}`}
                           >
                             {templateFilter.name}
                             <span class="sr-only">(opens in a new tab)</span>
@@ -1850,6 +1866,10 @@
                   <p class="text-xs text-gray-500">
                     Redirect visitors to different URLs based on their device
                     type. Leave empty to use the default destination URL.
+                    {#if isTemplate}
+                      Device destinations use the same restricted template
+                      subset and size limit as the default template.
+                    {/if}
                   </p>
 
                   <!-- iOS URL -->
@@ -1872,13 +1892,13 @@
                       class="text-sm font-medium text-gray-700 w-20 flex-shrink-0"
                       >iOS URL</label
                     >
-                    <input
-                      type={isTemplate ? "text" : "url"}
+                    <TemplateDestinationInput
                       id="modal-ios-url"
                       bind:value={iosUrl}
                       placeholder="https://apps.apple.com/..."
                       disabled={loading}
-                      class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-purple-500 focus:border-transparent disabled:bg-gray-100"
+                      {isTemplate}
+                      maxBytes={TEMPLATE_SOURCE_MAX_BYTES}
                     />
                   </div>
 
@@ -1902,13 +1922,13 @@
                       class="text-sm font-medium text-gray-700 w-20 flex-shrink-0"
                       >Android URL</label
                     >
-                    <input
-                      type={isTemplate ? "text" : "url"}
+                    <TemplateDestinationInput
                       id="modal-android-url"
                       bind:value={androidUrl}
                       placeholder="https://play.google.com/..."
                       disabled={loading}
-                      class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-purple-500 focus:border-transparent disabled:bg-gray-100"
+                      {isTemplate}
+                      maxBytes={TEMPLATE_SOURCE_MAX_BYTES}
                     />
                   </div>
 
@@ -1936,13 +1956,13 @@
                       class="text-sm font-medium text-gray-700 w-20 flex-shrink-0"
                       >Desktop URL</label
                     >
-                    <input
-                      type={isTemplate ? "text" : "url"}
+                    <TemplateDestinationInput
                       id="modal-desktop-url"
                       bind:value={desktopUrl}
                       placeholder="https://example.com/desktop-version"
                       disabled={loading}
-                      class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-purple-500 focus:border-transparent disabled:bg-gray-100"
+                      {isTemplate}
+                      maxBytes={TEMPLATE_SOURCE_MAX_BYTES}
                     />
                   </div>
                 </div>
