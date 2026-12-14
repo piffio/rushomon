@@ -48,6 +48,25 @@ pub struct OrgInvitation {
     pub accepted_at: Option<i64>,
 }
 
+/// A tombstone recording that a user was removed from an organization.
+/// While present, domain-based JIT provisioning must not re-add them
+/// automatically; an explicit invitation or an admin unblock is required.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrgMemberExclusion {
+    #[schema(example = "exc-123")]
+    pub id: String,
+    #[schema(example = "org-456")]
+    pub org_id: String,
+    #[schema(example = "user-789")]
+    pub user_id: String,
+    #[schema(example = "removed@example.com")]
+    pub email: String,
+    #[schema(example = "user-012")]
+    pub created_by: String,
+    #[schema(example = 1_609_459_200)]
+    pub created_at: i64,
+}
+
 /// An organization with the current user's membership role attached
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OrgWithRole {

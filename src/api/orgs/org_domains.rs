@@ -142,7 +142,8 @@ async fn inner_verify_org_domain(
         .verify_domain(&db, &org_id, &user_ctx.user_id, &domain)
         .await?;
 
-    Response::ok("Domain verified successfully").map_err(AppError::from)
+    Response::from_json(&serde_json::json!({ "message": "Domain verified successfully" }))
+        .map_err(AppError::from)
 }
 
 #[utoipa::path(
@@ -150,7 +151,7 @@ async fn inner_verify_org_domain(
     path = "/api/orgs/{id}/org-domains/{domain}",
     tag = "Organizations",
     summary = "Remove an org domain",
-    description = "Removes a domain from the organization. Requires owner or admin role and Business+ tier",
+    description = "Removes a domain from the organization. Requires owner or admin role. Unlike add/verify, deletion is not tier-gated so downgraded orgs can always disable provisioning",
     params(
         ("id" = String, Path, description = "Organization ID"),
         ("domain" = String, Path, description = "Domain to remove"),
@@ -158,7 +159,7 @@ async fn inner_verify_org_domain(
     responses(
         (status = 200, description = "Domain removed"),
         (status = 401, description = "Unauthorized"),
-        (status = 403, description = "Owner/admin and Business+ required"),
+        (status = 403, description = "Owner/admin required"),
     ),
     security(("Bearer" = []), ("session_cookie" = []))
 )]
@@ -184,5 +185,5 @@ async fn inner_delete_org_domain(
         .delete_domain(&db, &org_id, &user_ctx.user_id, &domain)
         .await?;
 
-    Response::ok("Domain removed").map_err(AppError::from)
+    Response::from_json(&serde_json::json!({ "message": "Domain removed" })).map_err(AppError::from)
 }

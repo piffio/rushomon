@@ -4,6 +4,7 @@ import type {
   OrgDetails,
   OrgDomain,
   OrgInvitation,
+  OrgMemberExclusion,
   OrgSettings,
   OrgWithRole,
   UsageResponse
@@ -167,7 +168,29 @@ export const orgsApi = {
     );
   },
 
-  async deleteOrgDomain(org_id: string, domain: string): Promise<void> {
-    return apiClient.delete<void>(`/api/orgs/${org_id}/org-domains/${domain}`);
+  async deleteOrgDomain(
+    org_id: string,
+    domain: string
+  ): Promise<{ message: string }> {
+    return apiClient.delete<{ message: string }>(
+      `/api/orgs/${org_id}/org-domains/${encodeURIComponent(domain)}`
+    );
+  },
+
+  async listMemberExclusions(
+    org_id: string
+  ): Promise<{ exclusions: OrgMemberExclusion[] }> {
+    return apiClient.get<{ exclusions: OrgMemberExclusion[] }>(
+      `/api/orgs/${org_id}/member-exclusions`
+    );
+  },
+
+  async deleteMemberExclusion(
+    org_id: string,
+    user_id: string
+  ): Promise<{ message: string }> {
+    return apiClient.delete<{ message: string }>(
+      `/api/orgs/${org_id}/member-exclusions/${encodeURIComponent(user_id)}`
+    );
   }
 };

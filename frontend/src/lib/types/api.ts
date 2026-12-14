@@ -390,6 +390,15 @@ export interface InviteInfo {
   is_member?: boolean;
 }
 
+export interface OrgMemberExclusion {
+  id: string;
+  org_id: string;
+  user_id: string;
+  email: string;
+  created_by: string;
+  created_at: number;
+}
+
 export interface OrgDomain {
   id: string;
   org_id: string;

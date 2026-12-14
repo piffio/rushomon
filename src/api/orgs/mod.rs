@@ -8,6 +8,7 @@
 /// - `settings`: Org-level settings
 /// - `logo`: Logo upload/get/delete
 pub mod crud;
+pub mod exclusions;
 pub mod invitations;
 pub mod list;
 pub mod logo;
@@ -17,6 +18,7 @@ pub mod settings;
 
 // Re-export all public handlers for router registration
 pub use crud::{handle_create_org, handle_delete_org, handle_get_org, handle_update_org};
+pub use exclusions::{handle_delete_member_exclusion, handle_list_member_exclusions};
 pub use invitations::{
     handle_accept_invite, handle_create_invitation, handle_get_invite_info,
     handle_resend_invitation, handle_revoke_invitation,

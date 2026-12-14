@@ -4120,6 +4120,101 @@
         ]
       }
     },
+    "/api/orgs/{id}/member-exclusions": {
+      "get": {
+        "description": "Lists users blocked from automatic domain-based re-joining after removal. Owners and admins only",
+        "operationId": "handle_list_member_exclusions",
+        "parameters": [
+          {
+            "description": "Organization ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of member exclusions"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Organization not found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
+        "summary": "List member exclusions",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/orgs/{id}/member-exclusions/{user_id}": {
+      "delete": {
+        "description": "Lifts the automatic re-join block for a previously removed member, allowing domain-based JIT provisioning to apply again on their next sign-in. Owners and admins only",
+        "operationId": "handle_delete_member_exclusion",
+        "parameters": [
+          {
+            "description": "Organization ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "User ID to unblock",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exclusion removed"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Organization not found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
+        "summary": "Remove a member exclusion",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
     "/api/orgs/{id}/members/{user_id}": {
       "delete": {
         "description": "Removes a user from the organization. Owners can remove anyone except the last owner. Admins can remove members but not owners. Any member can remove themselves",
@@ -4258,7 +4353,7 @@
     },
     "/api/orgs/{id}/org-domains/{domain}": {
       "delete": {
-        "description": "Removes a domain from the organization. Requires owner or admin role and Business+ tier",
+        "description": "Removes a domain from the organization. Requires owner or admin role. Unlike add/verify, deletion is not tier-gated so downgraded orgs can always disable provisioning",
         "operationId": "handle_delete_org_domain",
         "parameters": [
           {
@@ -4288,7 +4383,7 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "Owner/admin and Business+ required"
+            "description": "Owner/admin required"
           }
         },
         "security": [

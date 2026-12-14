@@ -255,16 +255,20 @@ pub async fn handle_oauth_callback(
     let session_id = uuid::Uuid::new_v4().to_string();
     let jwt_secret = env.secret("JWT_SECRET")?.to_string();
 
+    // Tokens are scoped to the effective active org resolved during
+    // provisioning (JIT org, fallback membership, ...) — not users.org_id,
+    // which is only the default-org pointer and may not even be a valid
+    // membership for this user.
     let access_token = crate::auth::session::create_access_token(
         &user.id,
-        &user.org_id,
+        &org.id,
         &session_id,
         &user.role,
         &jwt_secret,
     )?;
     let refresh_token = crate::auth::session::create_refresh_token(
         &user.id,
-        &user.org_id,
+        &org.id,
         &session_id,
         &user.role,
         &jwt_secret,
@@ -281,32 +285,179 @@ pub async fn handle_oauth_callback(
     ))
 }
 
-/// For an existing user, apply JIT provisioning against a matched verified-domain
-/// org: add them as a member if they aren't one, auto-accept any matching pending
-/// invitations, and return that org as their active org. Returns `None` if there
-/// is no JIT org to apply.
-async fn apply_jit_provisioning(
+/// Domain-based JIT provisioning is a Business-tier feature: check the org's
+/// current billing tier at use time so that downgraded orgs stop provisioning
+/// even though their verified domain rows remain in the database.
+async fn jit_tier_eligible(db: &D1Database, org: &Organization) -> bool {
+    if let Some(ref billing_account_id) = org.billing_account_id
+        && let Ok(Some(billing_account)) = BillingRepository::new()
+            .get_by_id(db, billing_account_id)
+            .await
+    {
+        return matches!(
+            crate::models::Tier::from_str_value(&billing_account.tier),
+            Some(crate::models::Tier::Business | crate::models::Tier::Unlimited)
+        );
+    }
+    false
+}
+
+/// Enforce the org's tier member cap before JIT-provisioning a new member.
+/// Mirrors `OrgService::check_member_limit` (kept local because auth sits
+/// below the services layer). Fails sign-in with the `ORG_MEMBER_LIMIT`
+/// magic error string, surfaced to the user by the callback handler.
+async fn enforce_jit_member_limit(db: &D1Database, org: &Organization) -> Result<()> {
+    let org_repo = OrgRepository::new();
+    let tier = if let Some(ref billing_account_id) = org.billing_account_id {
+        match BillingRepository::new()
+            .get_by_id(db, billing_account_id)
+            .await
+        {
+            Ok(Some(ba)) => {
+                crate::models::Tier::from_str_value(&ba.tier).unwrap_or(crate::models::Tier::Free)
+            }
+            _ => crate::models::Tier::Free,
+        }
+    } else {
+        crate::models::Tier::Free
+    };
+
+    if let Some(max_members) = tier.limits().max_members {
+        let current_members = org_repo.count_members(db, &org.id).await?;
+        let pending_invites = org_repo.count_pending_invitations(db, &org.id).await?;
+        if current_members + pending_invites >= max_members {
+            return Err(Error::RustError("ORG_MEMBER_LIMIT".to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Apply JIT membership for a user in the matched org, honoring tombstones,
+/// invitation roles, and the member cap. Returns `true` when the user may
+/// join (or is already in) the org and the JIT org should become active.
+async fn apply_jit_membership(
+    db: &D1Database,
+    org_repo: &OrgRepository,
+    org: &Organization,
+    pending_invites: &[OrgInvitation],
+    user_id: &str,
+    email_lower: &str,
+) -> Result<bool> {
+    let invite = pending_invites.iter().find(|i| i.org_id == org.id);
+
+    // Tombstone: a previous removal blocks automatic re-provisioning — unless
+    // an explicit pending invitation overrides it (a deliberate admin act).
+    let mut excluded = org_repo
+        .get_exclusion(db, &org.id, user_id, email_lower)
+        .await?
+        .is_some();
+    if excluded && invite.is_some() {
+        org_repo.remove_exclusion(db, &org.id, user_id).await?;
+        org_repo
+            .remove_exclusion_by_email(db, &org.id, email_lower)
+            .await?;
+        excluded = false;
+    }
+    if excluded {
+        return Ok(false);
+    }
+
+    let member = org_repo.get_member(db, &org.id, user_id).await?;
+    match (&member, invite) {
+        (None, _) => {
+            enforce_jit_member_limit(db, org).await?;
+            let role = invite.map_or("member", |i| i.role.as_str());
+            org_repo.add_member(db, &org.id, user_id, role).await?;
+        }
+        (Some(existing), Some(inv)) if existing.role != inv.role => {
+            org_repo
+                .update_member_role(db, &org.id, user_id, &inv.role)
+                .await?;
+        }
+        _ => {}
+    }
+
+    if let Some(inv) = invite
+        && let Err(e) = org_repo.accept_invitation(db, &inv.id).await
+    {
+        console_log!(
+            "{}",
+            serde_json::json!({
+                "event": "jit_invitation_accept_failed",
+                "org_id": org.id,
+                "level": "warn",
+                "error": e.to_string(),
+            })
+        );
+    }
+    Ok(true)
+}
+
+/// Resolve the active organization for an existing user at sign-in:
+/// 1. JIT provisioning when the verified email domain matches (every sign-in
+///    switches to the JIT org while eligible),
+/// 2. their default org if still a member,
+/// 3. their oldest remaining membership,
+/// 4. the oldest pending invitation for their email (auto-accepted),
+/// 5. otherwise sign-in is blocked — the user belongs nowhere.
+async fn resolve_existing_user_org(
     db: &D1Database,
     org_repo: &OrgRepository,
     jit_org: Option<&Organization>,
     pending_invites: &[OrgInvitation],
-    user_id: &str,
-) -> Result<Option<Organization>> {
-    let Some(org) = jit_org else {
-        return Ok(None);
-    };
-
-    if org_repo.get_member(db, &org.id, user_id).await?.is_none() {
-        org_repo.add_member(db, &org.id, user_id, "member").await?;
+    user: &User,
+    email_lower: &str,
+) -> Result<Organization> {
+    if let Some(org) = jit_org
+        && apply_jit_membership(db, org_repo, org, pending_invites, &user.id, email_lower).await?
+    {
+        return Ok(org.clone());
     }
 
-    for invite in pending_invites {
-        if invite.org_id == org.id {
-            let _ = org_repo.accept_invitation(db, &invite.id).await;
+    // Default org fast path — valid only while membership lasts.
+    if org_repo
+        .get_member(db, &user.org_id, &user.id)
+        .await?
+        .is_some()
+        && let Some(org) = org_repo.get_by_id(db, &user.org_id).await?
+    {
+        return Ok(org);
+    }
+
+    // Fall back to the oldest surviving membership.
+    let memberships = org_repo.get_user_orgs(db, &user.id).await?;
+    if let Some(first) = memberships.first()
+        && let Some(org) = org_repo.get_by_id(db, &first.id).await?
+    {
+        return Ok(org);
+    }
+
+    // No memberships at all: an explicit pending invitation is the only way
+    // back in. Auto-accept the oldest one and clear any matching tombstone.
+    if let Some(invite) = pending_invites.first() {
+        org_repo
+            .add_member(db, &invite.org_id, &user.id, &invite.role)
+            .await?;
+        if let Err(e) = org_repo.accept_invitation(db, &invite.id).await {
+            console_log!(
+                "{}",
+                serde_json::json!({
+                    "event": "recovery_invitation_accept_failed",
+                    "org_id": invite.org_id,
+                    "level": "warn",
+                    "error": e.to_string(),
+                })
+            );
+        }
+        org_repo
+            .remove_exclusion_by_email(db, &invite.org_id, email_lower)
+            .await?;
+        if let Some(org) = org_repo.get_by_id(db, &invite.org_id).await? {
+            return Ok(org);
         }
     }
 
-    Ok(Some(org.clone()))
+    Err(Error::RustError("NO_ORG_MEMBERSHIP".to_string()))
 }
 
 /// Creates or retrieves a user based on normalized provider profile.
@@ -322,26 +473,34 @@ async fn create_or_get_user(
     let org_repo = OrgRepository::new();
     let org_domain_repo = crate::repositories::OrgDomainRepository::new();
 
-    // Just-In-Time provisioning context: if the user's email domain matches a
-    // verified org domain, they are auto-joined to that org on sign-in.
+    let email_lower = normalized_user.email.to_lowercase();
     let email_domain = normalized_user
         .email
         .split('@')
         .nth(1)
         .unwrap_or("")
         .to_lowercase();
-    let jit_org = if email_domain.is_empty() {
-        None
-    } else {
-        org_domain_repo
+
+    // JIT candidate: the provider must have verified the email address
+    // (unverified addresses prove nothing about domain membership), the domain
+    // must be verified for an org, and that org must currently be on a tier
+    // that includes domain provisioning.
+    let jit_org = if normalized_user.email_verified && !email_domain.is_empty() {
+        match org_domain_repo
             .get_org_by_verified_domain(db, &email_domain)
             .await?
+        {
+            Some(org) if jit_tier_eligible(db, &org).await => Some(org),
+            _ => None,
+        }
+    } else {
+        None
     };
 
     // Pending invitations for this email, evaluated during provisioning so that
     // an explicitly-invited user can join even when public signups are disabled.
     let pending_invites = org_repo
-        .get_pending_invitations_by_email(db, &normalized_user.email)
+        .get_pending_invitations_by_email(db, &email_lower)
         .await?;
 
     // Step 1: look up by (provider, provider_id)
@@ -376,22 +535,15 @@ async fn create_or_get_user(
         // Update last login timestamp
         user_repo.update_last_login(db, &updated_user.id).await?;
 
-        if let Some(org) = apply_jit_provisioning(
+        let org = resolve_existing_user_org(
             db,
             &org_repo,
             jit_org.as_ref(),
             &pending_invites,
-            &updated_user.id,
+            &updated_user,
+            &email_lower,
         )
-        .await?
-        {
-            return Ok((updated_user, org));
-        }
-
-        let org = org_repo
-            .get_by_id(db, &user.org_id)
-            .await?
-            .ok_or_else(|| Error::RustError("Organization not found".to_string()))?;
+        .await?;
 
         return Ok((updated_user, org));
     }
@@ -445,22 +597,15 @@ async fn create_or_get_user(
         // Update last login timestamp
         user_repo.update_last_login(db, &updated_user.id).await?;
 
-        if let Some(org) = apply_jit_provisioning(
+        let org = resolve_existing_user_org(
             db,
             &org_repo,
             jit_org.as_ref(),
             &pending_invites,
-            &updated_user.id,
+            &updated_user,
+            &email_lower,
         )
-        .await?
-        {
-            return Ok((updated_user, org));
-        }
-
-        let org = org_repo
-            .get_by_id(db, &user.org_id)
-            .await?
-            .ok_or_else(|| Error::RustError("Organization not found".to_string()))?;
+        .await?;
 
         return Ok((updated_user, org));
     }
@@ -469,24 +614,49 @@ async fn create_or_get_user(
     // personal org. If the email domain matches a verified org, join that org.
     let user_repo = UserRepository::new();
     if let Some(org) = &jit_org {
-        let create_data = CreateUserData {
-            email: normalized_user.email.clone(),
-            name: normalized_user.name.clone(),
-            avatar_url: normalized_user.avatar_url.clone(),
-            oauth_provider: normalized_user.provider.clone(),
-            oauth_id: normalized_user.provider_id.clone(),
-        };
-        let user = user_repo.create_or_update(db, create_data, &org.id).await?;
-        user_repo.update_last_login(db, &user.id).await?;
-        org_repo.add_member(db, &org.id, &user.id, "member").await?;
+        let invite = pending_invites.iter().find(|i| i.org_id == org.id);
+        let excluded = org_repo
+            .is_email_excluded(db, &org.id, &email_lower)
+            .await?;
 
-        for invite in &pending_invites {
-            if invite.org_id == org.id {
-                let _ = org_repo.accept_invitation(db, &invite.id).await;
+        if !excluded || invite.is_some() {
+            // Enforce the member cap before creating any rows so a blocked
+            // sign-in leaves no orphan user behind.
+            enforce_jit_member_limit(db, org).await?;
+
+            let create_data = CreateUserData {
+                email: normalized_user.email.clone(),
+                name: normalized_user.name.clone(),
+                avatar_url: normalized_user.avatar_url.clone(),
+                oauth_provider: normalized_user.provider.clone(),
+                oauth_id: normalized_user.provider_id.clone(),
+            };
+            let user = user_repo.create_or_update(db, create_data, &org.id).await?;
+            user_repo.update_last_login(db, &user.id).await?;
+
+            let role = invite.map_or("member", |i| i.role.as_str());
+            org_repo.add_member(db, &org.id, &user.id, role).await?;
+
+            if let Some(inv) = invite
+                && let Err(e) = org_repo.accept_invitation(db, &inv.id).await
+            {
+                console_log!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "jit_invitation_accept_failed",
+                        "org_id": org.id,
+                        "level": "warn",
+                        "error": e.to_string(),
+                    })
+                );
             }
-        }
+            // An explicit invitation or fresh join clears any stale tombstone.
+            org_repo
+                .remove_exclusion_by_email(db, &org.id, &email_lower)
+                .await?;
 
-        return Ok((user, org.clone()));
+            return Ok((user, org.clone()));
+        }
     }
 
     // Step 4: new user with no JIT org — check if signups are enabled.
@@ -586,6 +756,7 @@ mod tests {
             avatar_url: Some("https://example.com/avatar.jpg".to_string()),
             provider: provider.to_string(),
             provider_id: "12345".to_string(),
+            email_verified: true,
         }
     }
 

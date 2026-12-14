@@ -52,6 +52,54 @@ pub fn normalize_tag(tag: &str) -> Option<String> {
     }
 }
 
+/// Validate and canonicalize an organization domain name (for JIT provisioning).
+///
+/// Returns the canonical lowercase ASCII domain, or an error message.
+///
+/// # Errors
+///
+/// Returns an error message describing the validation failure.
+///
+/// Rules: ASCII only (internationalized names must be given in punycode),
+/// at most 253 chars, two or more labels, each label 1–63 chars of
+/// alphanumeric+hyphen with no leading/trailing hyphen. A single trailing
+/// root dot is accepted and stripped.
+pub fn validate_org_domain(input: &str) -> Result<String, String> {
+    let trimmed = input.trim().to_lowercase();
+    let without_root_dot = trimmed.strip_suffix('.').unwrap_or(&trimmed);
+
+    if without_root_dot.is_empty() {
+        return Err("Domain is required".to_string());
+    }
+    if !without_root_dot.is_ascii() {
+        return Err("Domain must be ASCII (use punycode for internationalized names)".to_string());
+    }
+    if without_root_dot.len() > 253 {
+        return Err("Domain is too long (max 253 characters)".to_string());
+    }
+
+    let labels: Vec<&str> = without_root_dot.split('.').collect();
+    if labels.len() < 2 {
+        return Err("Domain must contain at least one dot (e.g. example.com)".to_string());
+    }
+    for label in &labels {
+        if label.is_empty() {
+            return Err("Domain contains an empty label".to_string());
+        }
+        if label.len() > 63 {
+            return Err("Domain label is too long (max 63 characters)".to_string());
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err("Domain labels cannot start or end with a hyphen".to_string());
+        }
+        if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err("Domain labels may only contain letters, numbers, and hyphens".to_string());
+        }
+    }
+
+    Ok(without_root_dot.to_string())
+}
+
 /// Validate a destination URL
 /// Must be http, https, or mailto scheme
 ///

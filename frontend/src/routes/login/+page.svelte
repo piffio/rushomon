@@ -12,6 +12,8 @@
 
   let signupsDisabled = $state(false);
   let emailAlreadyUsed = $state(false);
+  let orgMemberLimit = $state(false);
+  let noOrgMembership = $state(false);
   let signingInProvider = $state<string | null>(null);
 
   onMount(async () => {
@@ -19,6 +21,9 @@
     signupsDisabled = page.url.searchParams.get("error") === "signups_disabled";
     emailAlreadyUsed =
       page.url.searchParams.get("error") === "email_already_used";
+    orgMemberLimit = page.url.searchParams.get("error") === "org_member_limit";
+    noOrgMembership =
+      page.url.searchParams.get("error") === "no_org_membership";
 
     // Redirect to dashboard if user is already authenticated
     try {
@@ -110,6 +115,32 @@
             This email is already associated with an account using a different
             login method. Please use the same login method you originally used
             to sign in.
+          </p>
+        </div>
+      {/if}
+
+      <!-- Organization member limit reached -->
+      {#if orgMemberLimit}
+        <div
+          class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-6 text-sm"
+        >
+          <p class="font-medium">Organization is full</p>
+          <p class="mt-1 text-red-600">
+            Your organization has reached its member limit. Contact your
+            organization administrator to free up a seat or upgrade the plan.
+          </p>
+        </div>
+      {/if}
+
+      <!-- No organization membership -->
+      {#if noOrgMembership}
+        <div
+          class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-6 text-sm"
+        >
+          <p class="font-medium">No organization membership</p>
+          <p class="mt-1 text-red-600">
+            You are not a member of any organization. Ask an organization
+            administrator to send you an invitation, then sign in again.
           </p>
         </div>
       {/if}

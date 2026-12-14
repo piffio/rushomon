@@ -15,7 +15,9 @@ pub use billing_account::BillingAccount;
 pub use custom_domain::CustomDomain;
 pub use link::{Link, LinkMapping};
 pub use org_domain::OrgDomain;
-pub use org_member::{OrgInvitation, OrgMember, OrgMemberWithUser, OrgWithRole};
+pub use org_member::{
+    OrgInvitation, OrgMember, OrgMemberExclusion, OrgMemberWithUser, OrgWithRole,
+};
 pub use organization::Organization;
 pub use pagination::{PaginatedResponse, PaginationMeta};
 #[allow(unused_imports)]

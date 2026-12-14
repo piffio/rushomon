@@ -3,7 +3,8 @@
 /// Data access layer for organization records, memberships, invitations,
 /// and org-level settings in D1.
 use crate::models::{
-    OrgInvitation, OrgMember, OrgMemberWithUser, OrgWithRole, Organization, link::Link,
+    OrgInvitation, OrgMember, OrgMemberExclusion, OrgMemberWithUser, OrgWithRole, Organization,
+    link::Link,
 };
 use crate::repositories::BillingRepository;
 use crate::utils::now_timestamp;
@@ -325,6 +326,119 @@ impl OrgRepository {
         Ok(result.and_then(|v| v["count"].as_f64()).unwrap_or(0.0) as i64)
     }
 
+    // ─── Member Exclusions (JIT tombstones) ───────────────────────────────────────
+
+    /// Record that a user was removed from an org, blocking automatic JIT
+    /// re-provisioning. Idempotent: re-removal keeps the original exclusion.
+    pub async fn add_exclusion(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        email: &str,
+        created_by: &str,
+    ) -> Result<()> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = now_timestamp();
+        let stmt = db.prepare(
+            "INSERT OR IGNORE INTO org_member_exclusions (id, org_id, user_id, email, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        );
+        stmt.bind(&[
+            id.into(),
+            org_id.into(),
+            user_id.into(),
+            email.to_lowercase().into(),
+            created_by.into(),
+            (now as f64).into(),
+        ])?
+        .run()
+        .await?;
+        Ok(())
+    }
+
+    /// Get the exclusion record for a user in an org, if any. Matches by
+    /// `user_id`, or by email as a fallback so that exclusions survive account
+    /// re-creation edge cases.
+    pub async fn get_exclusion(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+        email: &str,
+    ) -> Result<Option<OrgMemberExclusion>> {
+        let stmt = db.prepare(
+            "SELECT id, org_id, user_id, email, created_by, created_at
+             FROM org_member_exclusions
+             WHERE org_id = ?1 AND (user_id = ?2 OR email = ?3)
+             LIMIT 1",
+        );
+        stmt.bind(&[org_id.into(), user_id.into(), email.to_lowercase().into()])?
+            .first::<OrgMemberExclusion>(None)
+            .await
+    }
+
+    /// Check whether an email is excluded from an org (used before a user row
+    /// exists, e.g. during first-time JIT provisioning).
+    pub async fn is_email_excluded(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        email: &str,
+    ) -> Result<bool> {
+        let stmt = db.prepare(
+            "SELECT 1 as present FROM org_member_exclusions WHERE org_id = ?1 AND email = ?2 LIMIT 1",
+        );
+        let row = stmt
+            .bind(&[org_id.into(), email.to_lowercase().into()])?
+            .first::<serde_json::Value>(None)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    /// Remove an exclusion, restoring automatic JIT provisioning for the user.
+    pub async fn remove_exclusion(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<()> {
+        let stmt =
+            db.prepare("DELETE FROM org_member_exclusions WHERE org_id = ?1 AND user_id = ?2");
+        stmt.bind(&[org_id.into(), user_id.into()])?.run().await?;
+        Ok(())
+    }
+
+    /// Remove any exclusion matching an email in an org — used when an
+    /// explicit invitation overrides a tombstone.
+    pub async fn remove_exclusion_by_email(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+        email: &str,
+    ) -> Result<()> {
+        let stmt = db.prepare("DELETE FROM org_member_exclusions WHERE org_id = ?1 AND email = ?2");
+        stmt.bind(&[org_id.into(), email.to_lowercase().into()])?
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// List all exclusions for an organization, newest first.
+    pub async fn list_exclusions(
+        &self,
+        db: &D1Database,
+        org_id: &str,
+    ) -> Result<Vec<OrgMemberExclusion>> {
+        let stmt = db.prepare(
+            "SELECT id, org_id, user_id, email, created_by, created_at
+             FROM org_member_exclusions
+             WHERE org_id = ?1 ORDER BY created_at DESC",
+        );
+        let results = stmt.bind(&[org_id.into()])?.all().await?;
+        results.results::<OrgMemberExclusion>()
+    }
+
     // ─── Org Invitations ───────────────────────────────────────────────────────────
 
     /// Create a new org invitation (token = UUID = id)
@@ -420,7 +534,7 @@ impl OrgRepository {
              ORDER BY created_at ASC",
         );
         let results = stmt
-            .bind(&[email.into(), (now as f64).into()])?
+            .bind(&[email.to_lowercase().into(), (now as f64).into()])?
             .all()
             .await?;
         results.results::<OrgInvitation>()

@@ -368,6 +368,14 @@ pub async fn run(req: Request, env: Env, is_frontend_domain: bool) -> Result<Res
             "/api/orgs/:id/members/:user_id",
             crate::api::orgs::handle_remove_member,
         )
+        .get_async(
+            "/api/orgs/:id/member-exclusions",
+            crate::api::orgs::handle_list_member_exclusions,
+        )
+        .delete_async(
+            "/api/orgs/:id/member-exclusions/:user_id",
+            crate::api::orgs::handle_delete_member_exclusion,
+        )
         .put_async(
             "/api/orgs/:id/members/:user_id/role",
             crate::api::orgs::handle_update_member_role,

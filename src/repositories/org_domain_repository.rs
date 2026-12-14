@@ -55,9 +55,9 @@ impl OrgDomainRepository {
 
     /// Add a new (unverified) domain challenge to an organization.
     ///
-    /// Any existing unverified challenge for the same domain is deleted first,
-    /// so a domain can only ever have one outstanding challenge — this prevents
-    /// a second org from squatting on a challenge another org started.
+    /// Multiple orgs may hold concurrent pending challenges for the same
+    /// domain — verification is scoped to the exact row/token, and the unique
+    /// index on verified domains guarantees only one org can ever win.
     pub async fn add_challenge(
         &self,
         db: &D1Database,
@@ -68,14 +68,6 @@ impl OrgDomainRepository {
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_timestamp();
         let normalized_domain = domain.to_lowercase();
-
-        // Clean up any existing unverified challenge for this domain
-        let cleanup_stmt =
-            db.prepare("DELETE FROM org_domains WHERE domain = ?1 AND is_verified = 0");
-        cleanup_stmt
-            .bind(&[normalized_domain.clone().into()])?
-            .run()
-            .await?;
 
         let stmt = db.prepare(
             "INSERT INTO org_domains (id, org_id, domain, verification_method, verification_token, is_verified, created_at)
@@ -103,15 +95,28 @@ impl OrgDomainRepository {
         })
     }
 
-    /// Mark a domain as verified.
-    pub async fn mark_verified(&self, db: &D1Database, domain: &str) -> Result<()> {
+    /// Mark a specific challenge row as verified, atomically scoped by row id,
+    /// token, and pending state. Returns `Ok(true)` when the row was updated.
+    ///
+    /// The partial unique index on verified domains makes concurrent
+    /// cross-org verification fail with a `UNIQUE` constraint error here —
+    /// callers translate that into a conflict response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the operation cannot be completed.
+    pub async fn mark_verified(&self, db: &D1Database, id: &str, token: &str) -> Result<bool> {
         let now = now_timestamp();
-        let stmt = db
-            .prepare("UPDATE org_domains SET is_verified = 1, verified_at = ?1 WHERE domain = ?2");
-        stmt.bind(&[(now as f64).into(), domain.into()])?
+        let stmt = db.prepare(
+            "UPDATE org_domains SET is_verified = 1, verified_at = ?1
+             WHERE id = ?2 AND verification_token = ?3 AND is_verified = 0",
+        );
+        let result = stmt
+            .bind(&[(now as f64).into(), id.into(), token.into()])?
             .run()
             .await?;
-        Ok(())
+        let changes = result.meta()?.and_then(|m| m.changes).unwrap_or(0);
+        Ok(changes > 0)
     }
 
     /// Delete a domain from an organization.
