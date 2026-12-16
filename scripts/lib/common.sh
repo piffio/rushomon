@@ -217,6 +217,9 @@ load_config_with_yq() {
   export DOMAIN_TYPE=$(yq eval '.deployment.domain_type // "custom"' "$config_file")
   export SKIP_ROUTES=$(yq_value "$config_file" '.deployment.skip_routes' false)
   export SAVE_CONFIG=$(yq_value "$config_file" '.deployment.save_config' true)
+  # If a key is missing, the value is empty. generate_wrangler_config then uses domain_type.
+  export WORKERS_DEV=$(yq_value "$config_file" '.deployment.workers_dev' '')
+  export PREVIEW_URLS=$(yq_value "$config_file" '.deployment.preview_urls' '')
 
   # Secrets
   export JWT_SECRET=$(config_secret "$config_file" '.secrets.jwt_secret' JWT_SECRET)

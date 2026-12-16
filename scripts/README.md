@@ -471,10 +471,16 @@ mailgun:
 deployment:
   environment_name: "production"
   worker_name: "rushomon-production"
+  # Optional. If you leave a key out, it is false for domain_type "custom"
+  # and true for "workers_dev".
+  workers_dev: false
+  preview_urls: false
 
 secrets:
   jwt_secret: "${JWT_SECRET}"
 ```
+
+`deployment.workers_dev` and `deployment.preview_urls` set the matching keys in the generated wrangler config. Set `workers_dev: true` to keep the workers.dev URL alongside a custom domain.
 
 **Environment Variables**:
 - `GITHUB_CLIENT_SECRET`: GitHub OAuth secret

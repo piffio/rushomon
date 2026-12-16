@@ -64,6 +64,8 @@ export MAIN_DOMAIN=""
 export API_DOMAIN=""
 export REDIRECT_DOMAIN=""
 export SKIP_ROUTES="false"  # Whether to skip routes generation (for workers.dev)
+export WORKERS_DEV=""  # If empty, the wrangler config uses DOMAIN_TYPE
+export PREVIEW_URLS=""  # If empty, the wrangler config uses DOMAIN_TYPE
 # Secrets keep any value already in the environment. A config file refers to
 # secrets as "${VAR}". load_config expands those references after this point.
 export GITHUB_ENABLED=true

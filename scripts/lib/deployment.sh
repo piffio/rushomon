@@ -36,6 +36,24 @@ generate_wrangler_config() {
     return 1
   fi
 
+  # If a wrangler config has no routes and omits workers_dev and preview_urls, wrangler turns on
+  # the workers.dev URL and preview URLs. This function always writes both keys. Their values come
+  # from deployment.workers_dev and deployment.preview_urls in the setup config. A missing key
+  # follows domain_type.
+  local domain_default=false
+  if [ "${DOMAIN_TYPE:-custom}" = "workers_dev" ]; then
+    domain_default=true
+  fi
+  local workers_dev="${WORKERS_DEV:-$domain_default}"
+  local preview_urls="${PREVIEW_URLS:-$domain_default}"
+  local value
+  for value in "$workers_dev" "$preview_urls"; do
+    if [ "$value" != true ] && [ "$value" != false ]; then
+      error "deployment.workers_dev and deployment.preview_urls must be true or false, not \"$value\""
+      return 1
+    fi
+  done
+
   local crons='"0 0 * * *", "0 4 * * *"'
   if [ -n "${CF_ZONE_ID:-}" ] && [ -n "${CF_SAAS_API_TOKEN:-}" ]; then
     crons="$crons, \"*/15 * * * *\""
@@ -52,6 +70,8 @@ name = "${WORKER_NAME}"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-02-10"
 upload_source_maps = true
+workers_dev = ${workers_dev}
+preview_urls = ${preview_urls}
 
 # Account ID for Cloudflare
 account_id = "${CLOUDFLARE_ACCOUNT_ID}"

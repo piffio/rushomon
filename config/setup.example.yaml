@@ -85,6 +85,13 @@ deployment:
   # - workers_dev: Cloudflare's default subdomain (no DNS needed)
   domain_type: "custom"
 
+  # workers.dev URL and preview URLs (optional, true or false)
+  # If you leave a key out, it is false for domain_type "custom" and true for
+  # "workers_dev". Set workers_dev: true to keep the workers.dev URL alongside
+  # a custom domain.
+  # workers_dev: false
+  # preview_urls: false
+
   # Skip routes generation (for Workers.dev deployments)
   # Set to true when using workers_dev domain type
   skip_routes: false
