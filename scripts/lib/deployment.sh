@@ -381,11 +381,11 @@ set_worker_secrets() {
     success "  - POLAR_ACCESS_TOKEN set"
 
     if [ -n "$POLAR_WEBHOOK_SECRET" ]; then
-      echo "$POLAR_WEBHOOK_SECRET" | wrangler secret put INTERNAL_WEBHOOK_SECRET --config "$config_file" || {
-        error "Failed to set INTERNAL_WEBHOOK_SECRET"
+      echo "$POLAR_WEBHOOK_SECRET" | wrangler secret put POLAR_WEBHOOK_SECRET --config "$config_file" || {
+        error "Failed to set POLAR_WEBHOOK_SECRET"
         return 1
       }
-      success "  - INTERNAL_WEBHOOK_SECRET set"
+      success "  - POLAR_WEBHOOK_SECRET set"
     fi
   fi
 
