@@ -11,6 +11,7 @@
 #   --config FILE    Load configuration from file
 #   --update         Update existing deployment
 #   --dry-run        Preview configuration without deploying
+#   -y, --yes        Deploy without asking for confirmation (for CI)
 #   --help           Show this help message
 #
 # Examples:
@@ -19,6 +20,7 @@
 #   ./scripts/setup.sh --config config/staging.yaml      # Use existing config
 #   ./scripts/setup.sh --config config/production.yaml --update
 #   ./scripts/setup.sh --config config/staging.yaml --dry-run  # Preview existing config
+#   ./scripts/setup.sh --config config/production.yaml --yes  # CI, no prompts
 #
 # Domain Types:
 #   - Custom Domain: Your own domain (requires DNS setup with Cloudflare)
@@ -51,6 +53,7 @@ source "$LIB_DIR/deployment.sh"
 CONFIG_FILE=""
 UPDATE_MODE=false
 DRY_RUN=false
+ASSUME_YES=false
 
 # Default values
 export ENVIRONMENT_NAME="production"
@@ -110,6 +113,10 @@ parse_arguments() {
         ;;
       --dry-run)
         DRY_RUN=true
+        shift
+        ;;
+      --yes|-y)
+        ASSUME_YES=true
         shift
         ;;
       --help)
@@ -682,7 +689,7 @@ main() {
   fi
 
   # Confirm deployment
-  if ! prompt_yes_no "Proceed with deployment?" "y"; then
+  if [ "$ASSUME_YES" != true ] && ! prompt_yes_no "Proceed with deployment?" "y"; then
     info "Deployment cancelled"
     exit 0
   fi

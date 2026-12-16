@@ -201,3 +201,4 @@ advanced:
 #    export POLAR_WEBHOOK_SECRET="your-polar-webhook"     # If Polar billing enabled
 #    export CF_SAAS_API_TOKEN="your-cf-saas-token"        # If cloudflare.zone_id is set
 # 4. Run setup: ./scripts/setup.sh --config config/setup.yaml
+#    In CI, add --yes to skip the confirmation prompt.

@@ -44,6 +44,11 @@ Rushomon includes several scripts to simplify deployment and maintenance:
 
 Without `yq`, config file mode reads only the basic settings. It skips the `mailgun` and `polar` sections, `cloudflare.zone_id` and the OAuth `enabled` settings.
 
+**Without prompts** (CI):
+```bash
+./scripts/setup.sh --config config/production.yaml --yes
+```
+
 **Update existing deployment**:
 ```bash
 ./scripts/setup.sh --config config/production.yaml --update
@@ -518,7 +523,7 @@ Examples:
     JWT_SECRET: ${{ secrets.JWT_SECRET_STAGING }}
     MAILGUN_API_KEY: ${{ secrets.MAILGUN_API_KEY }}  # If Mailgun is configured
   run: |
-    ./scripts/setup.sh --config config/staging.yaml
+    ./scripts/setup.sh --config config/staging.yaml --yes
 ```
 
 A secret that the config file omits, or sets to `"${VAR}"`, comes from the environment.
