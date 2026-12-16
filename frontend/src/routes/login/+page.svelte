@@ -77,9 +77,7 @@
   <div class="w-full max-w-sm">
     <!-- Logo -->
     <div class="flex justify-center mb-8">
-      <a href="/" class="flex items-center gap-2 group">
-        <Logo href="/" />
-      </a>
+      <Logo href="/" />
     </div>
 
     <!-- Card -->
