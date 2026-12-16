@@ -254,6 +254,7 @@ load_config_with_yq() {
   export R2_BACKUP_BUCKET=$(yq eval '.advanced.r2_backup_bucket // ""' "$config_file")
   export R2_ASSETS_BUCKET_NAME=$(yq eval '.advanced.r2_assets_bucket_name // ""' "$config_file")
   export COLLISION_THRESHOLD=$(yq eval '.advanced.collision_threshold // ""' "$config_file")
+  export DOCS_URL=$(yq eval '.advanced.docs_url // ""' "$config_file")
 
   # Cloudflare. If the config has no account_id, keep the one check_prerequisites read from wrangler.
   local account_id

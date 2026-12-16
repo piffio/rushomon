@@ -286,6 +286,8 @@ build_frontend() {
   # Set environment variables for frontend build
   export PUBLIC_VITE_API_BASE_URL="https://${API_DOMAIN}"
   export PUBLIC_VITE_SHORT_LINK_BASE_URL="https://${REDIRECT_DOMAIN}"
+  # frontend/src/env.ts requires this to be defined. If it is empty, the frontend uses its own docs links.
+  export PUBLIC_VITE_DOCS_URL="${DOCS_URL:-}"
 
   info "  API URL: $PUBLIC_VITE_API_BASE_URL"
   info "  Redirect URL: $PUBLIC_VITE_SHORT_LINK_BASE_URL"

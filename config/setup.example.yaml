@@ -122,6 +122,10 @@ advanced:
   # code length, at the cost of performance when available namespace gets full.
   # collision_threshold: "3"
 
+  # Documentation URL for the app's docs links (optional)
+  # Leave empty to use the links built into the frontend
+  # docs_url: "https://docs.myapp.com"
+
 # Example configurations for different scenarios:
 
 # Example 1: Single domain deployment (simplest)
