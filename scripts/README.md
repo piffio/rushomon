@@ -565,7 +565,7 @@ which wrangler node cargo worker-build
 
 # Install missing tools
 npm install -g wrangler
-cargo install worker-build
+cargo install worker-build --version 0.9.0
 ```
 
 **Configuration not loading**:

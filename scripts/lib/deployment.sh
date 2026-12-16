@@ -224,7 +224,7 @@ check_build_prerequisites() {
   # Check worker-build
   if ! command -v worker-build &>/dev/null; then
     warning "worker-build not found, installing..."
-    cargo install worker-build --version 0.8.5 || {
+    cargo install worker-build --version 0.9.0 || {
       error "Failed to install worker-build"
       return 1
     }
