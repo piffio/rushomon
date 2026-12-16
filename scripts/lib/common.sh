@@ -415,17 +415,3 @@ require_command() {
     exit 1
   fi
 }
-
-# Cleanup trap
-cleanup() {
-  local exit_code=$?
-
-  if [ $exit_code -ne 0 ]; then
-    error "Script failed with exit code $exit_code"
-  fi
-
-  # Add any cleanup logic here
-  return $exit_code
-}
-
-trap cleanup EXIT
