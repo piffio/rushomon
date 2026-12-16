@@ -316,8 +316,8 @@ set_worker_secrets() {
 
   info "Setting Worker secrets..."
 
-  # Set GitHub client secret
-  if [ -n "$GITHUB_CLIENT_SECRET" ]; then
+  # Set GitHub client secret (if enabled)
+  if [ "$GITHUB_ENABLED" = true ] && [ -n "$GITHUB_CLIENT_SECRET" ]; then
     echo "$GITHUB_CLIENT_SECRET" | wrangler secret put GITHUB_CLIENT_SECRET --config "$config_file" || {
       error "Failed to set GITHUB_CLIENT_SECRET"
       return 1
@@ -347,7 +347,7 @@ set_worker_secrets() {
   fi
 
   # Set Mailgun API key (if configured)
-  if [ -n "$MAILGUN_API_KEY" ]; then
+  if [ -n "$MAILGUN_DOMAIN" ] && [ -n "$MAILGUN_API_KEY" ]; then
     echo "$MAILGUN_API_KEY" | wrangler secret put MAILGUN_API_KEY --config "$config_file" || {
       error "Failed to set MAILGUN_API_KEY"
       return 1

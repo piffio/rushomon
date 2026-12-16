@@ -44,7 +44,7 @@ oauth:
 mailgun:
   enabled: false
   domain: ""  # Your Mailgun domain (e.g., mg.yourdomain.com)
-  base_url: "https://api.mailgun.net/v3"
+  base_url: "https://api.mailgun.net"  # Or EU: https://api.eu.mailgun.net
   from: "Rushomon <noreply@yourdomain.com>"
   # API key should be set via MAILGUN_API_KEY environment variable
 
@@ -60,6 +60,8 @@ polar:
   pro_annual_product_id: ""
   business_monthly_product_id: ""
   business_annual_product_id: ""
+  # Use Polar's sandbox API (set to false for live payments)
+  sandbox: true
 
 # Deployment configuration
 deployment:
