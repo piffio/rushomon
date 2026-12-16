@@ -261,6 +261,17 @@ load_config_with_yq() {
   if [ -n "$account_id" ]; then
     export CLOUDFLARE_ACCOUNT_ID="$account_id"
   fi
+
+  # Custom domains for organizations (Cloudflare for SaaS, optional)
+  export CF_ZONE_ID=$(yq eval '.cloudflare.zone_id // ""' "$config_file")
+  if [ -n "$CF_ZONE_ID" ]; then
+    export CF_SAAS_API_TOKEN=$(config_secret "$config_file" '.cloudflare.saas_api_token' CF_SAAS_API_TOKEN)
+    if [ -z "$CF_SAAS_API_TOKEN" ]; then
+      warning "cloudflare.zone_id is set, but CF_SAAS_API_TOKEN is empty. Custom domains for organizations stay off."
+    fi
+  else
+    export CF_SAAS_API_TOKEN=""
+  fi
 }
 
 load_config_basic() {

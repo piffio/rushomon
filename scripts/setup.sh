@@ -86,6 +86,8 @@ export R2_BACKUP_BUCKET=""
 export R2_ASSETS_BUCKET_NAME=""
 export SAVE_CONFIG=true
 export CLOUDFLARE_ACCOUNT_ID=""
+export CF_ZONE_ID=""
+export CF_SAAS_API_TOKEN="${CF_SAAS_API_TOKEN:-}"
 export D1_DATABASE_ID=""
 export KV_NAMESPACE_ID=""
 

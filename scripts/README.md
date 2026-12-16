@@ -180,6 +180,23 @@ mailgun:
 
 **Note**: If Mailgun is not configured, team invitations will be created but email delivery will fail silently.
 
+If Mailgun is configured, setup.sh also registers the monthly stats email cron.
+
+### Custom Domains for Organizations (Cloudflare for SaaS)
+
+**Optional** - Lets organizations serve short links from their own domains.
+
+**Config File Variables:**
+```yaml
+cloudflare:
+  zone_id: "your-zone-id"                  # Zone with Cloudflare for SaaS enabled
+  saas_api_token: "${CF_SAAS_API_TOKEN}"   # API token for that zone
+```
+
+To set up the zone and create the token, follow "Configure Cloudflare for SaaS" in [docs/SELF_HOSTING.md](../docs/SELF_HOSTING.md).
+
+If both are set, setup.sh stores the token as the Worker secret `CF_API_TOKEN`. It also registers the cron that polls custom domain status every 15 minutes.
+
 ## Backup Script
 
 ### Description

@@ -7,6 +7,11 @@ cloudflare:
   # Get it by running: wrangler whoami
   account_id: "your-account-id-here"
 
+  # Custom domains for organizations (optional, Cloudflare for SaaS)
+  # zone_id: ""  # Zone with Cloudflare for SaaS enabled
+  # API token should be set via CF_SAAS_API_TOKEN environment variable
+  # saas_api_token: "${CF_SAAS_API_TOKEN}"
+
 # Domain configuration
 domains:
   # Strategy: single, multi, or custom
@@ -194,4 +199,5 @@ advanced:
 #    export MAILGUN_API_KEY="your-mailgun-key"            # If Mailgun enabled
 #    export POLAR_ACCESS_TOKEN="your-polar-token"         # If Polar billing enabled
 #    export POLAR_WEBHOOK_SECRET="your-polar-webhook"     # If Polar billing enabled
+#    export CF_SAAS_API_TOKEN="your-cf-saas-token"        # If cloudflare.zone_id is set
 # 4. Run setup: ./scripts/setup.sh --config config/setup.yaml
