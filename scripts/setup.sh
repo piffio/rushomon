@@ -696,7 +696,8 @@ main() {
   fi
 
   # Generate wrangler config filename
-  local wrangler_config="wrangler.${ENVIRONMENT_NAME}.toml"
+  # deploy_environment changes directory as it builds. The path must be absolute.
+  local wrangler_config="$PROJECT_ROOT/wrangler.${ENVIRONMENT_NAME}.toml"
 
   # Deploy environment
   if ! deploy_environment "$wrangler_config" "$PROJECT_ROOT"; then
