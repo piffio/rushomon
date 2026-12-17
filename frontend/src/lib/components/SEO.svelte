@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { PUBLIC_VITE_SITE_URL } from "$app/env/public";
+  import { page } from "$app/state";
+
   interface Props {
     title: string;
     description?: string;
@@ -9,8 +12,10 @@
 
   const props: Props = $props();
 
-  // Use environment variable or fallback to production URL
-  const siteUrl = import.meta.env.PUBLIC_VITE_SITE_URL || "https://rushomon.cc";
+  const siteUrl = PUBLIC_VITE_SITE_URL || "https://rushomon.cc";
+  const canonical = $derived(
+    props.canonical || `${siteUrl}${page.url.pathname}`
+  );
 </script>
 
 <svelte:head>
@@ -23,7 +28,7 @@
   {/if}
 
   <!-- Canonical URL -->
-  <link rel="canonical" href={props.canonical || siteUrl} />
+  <link rel="canonical" href={canonical} />
 
   <!-- Open Graph tags -->
   <meta property="og:type" content={props.ogType} />
@@ -32,7 +37,7 @@
   {#if props.description}
     <meta property="og:description" content={props.description} />
   {/if}
-  <meta property="og:url" content={props.canonical || siteUrl} />
+  <meta property="og:url" content={canonical} />
   <meta property="og:image" content={`${siteUrl}/favicon-192x192.png`} />
   <meta property="og:image:width" content="192" />
   <meta property="og:image:height" content="192" />
