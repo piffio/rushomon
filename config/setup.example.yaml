@@ -7,6 +7,11 @@ cloudflare:
   # Get it by running: wrangler whoami
   account_id: "your-account-id-here"
 
+  # Custom domains for organizations (optional, Cloudflare for SaaS)
+  # zone_id: ""  # Zone with Cloudflare for SaaS enabled
+  # API token should be set via CF_SAAS_API_TOKEN environment variable
+  # saas_api_token: "${CF_SAAS_API_TOKEN}"
+
 # Domain configuration
 domains:
   # Strategy: single, multi, or custom
@@ -44,7 +49,7 @@ oauth:
 mailgun:
   enabled: false
   domain: ""  # Your Mailgun domain (e.g., mg.yourdomain.com)
-  base_url: "https://api.mailgun.net/v3"
+  base_url: "https://api.mailgun.net"  # Or EU: https://api.eu.mailgun.net
   from: "Rushomon <noreply@yourdomain.com>"
   # API key should be set via MAILGUN_API_KEY environment variable
 
@@ -60,6 +65,8 @@ polar:
   pro_annual_product_id: ""
   business_monthly_product_id: ""
   business_annual_product_id: ""
+  # Use Polar's sandbox API (set to false for live payments)
+  sandbox: true
 
 # Deployment configuration
 deployment:
@@ -77,6 +84,13 @@ deployment:
   # - custom: Your own domain (requires DNS setup)
   # - workers_dev: Cloudflare's default subdomain (no DNS needed)
   domain_type: "custom"
+
+  # workers.dev URL and preview URLs (optional, true or false)
+  # If you leave a key out, it is false for domain_type "custom" and true for
+  # "workers_dev". Set workers_dev: true to keep the workers.dev URL alongside
+  # a custom domain.
+  # workers_dev: false
+  # preview_urls: false
 
   # Skip routes generation (for Workers.dev deployments)
   # Set to true when using workers_dev domain type
@@ -114,6 +128,10 @@ advanced:
   # Defaults to '3'. Higher will use more available namespace before increasing
   # code length, at the cost of performance when available namespace gets full.
   # collision_threshold: "3"
+
+  # Documentation URL for the app's docs links (optional)
+  # Leave empty to use the links built into the frontend
+  # docs_url: "https://docs.myapp.com"
 
 # Example configurations for different scenarios:
 
@@ -192,4 +210,6 @@ advanced:
 #    export MAILGUN_API_KEY="your-mailgun-key"            # If Mailgun enabled
 #    export POLAR_ACCESS_TOKEN="your-polar-token"         # If Polar billing enabled
 #    export POLAR_WEBHOOK_SECRET="your-polar-webhook"     # If Polar billing enabled
+#    export CF_SAAS_API_TOKEN="your-cf-saas-token"        # If cloudflare.zone_id is set
 # 4. Run setup: ./scripts/setup.sh --config config/setup.yaml
+#    In CI, add --yes to skip the confirmation prompt.

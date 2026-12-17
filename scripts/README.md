@@ -42,6 +42,13 @@ Rushomon includes several scripts to simplify deployment and maintenance:
 ./scripts/setup.sh --config config/production.yaml
 ```
 
+Without `yq`, config file mode reads only the basic settings. It skips the `mailgun` and `polar` sections, `cloudflare.zone_id` and the OAuth `enabled` settings.
+
+**Without prompts** (CI):
+```bash
+./scripts/setup.sh --config config/production.yaml --yes
+```
+
 **Update existing deployment**:
 ```bash
 ./scripts/setup.sh --config config/production.yaml --update
@@ -177,6 +184,23 @@ mailgun:
 - `MAILGUN_API_KEY`: Your Mailgun API key (starts with `key-`)
 
 **Note**: If Mailgun is not configured, team invitations will be created but email delivery will fail silently.
+
+If Mailgun is configured, setup.sh also registers the monthly stats email cron.
+
+### Custom Domains for Organizations (Cloudflare for SaaS)
+
+**Optional** - Lets organizations serve short links from their own domains.
+
+**Config File Variables:**
+```yaml
+cloudflare:
+  zone_id: "your-zone-id"                  # Zone with Cloudflare for SaaS enabled
+  saas_api_token: "${CF_SAAS_API_TOKEN}"   # API token for that zone
+```
+
+To set up the zone and create the token, follow "Configure Cloudflare for SaaS" in [docs/SELF_HOSTING.md](../docs/SELF_HOSTING.md).
+
+If both are set, setup.sh stores the token as the Worker secret `CF_API_TOKEN`. It also registers the cron that polls custom domain status every 15 minutes.
 
 ## Backup Script
 
@@ -447,10 +471,16 @@ mailgun:
 deployment:
   environment_name: "production"
   worker_name: "rushomon-production"
+  # Optional. If you leave a key out, it is false for domain_type "custom"
+  # and true for "workers_dev".
+  workers_dev: false
+  preview_urls: false
 
 secrets:
   jwt_secret: "${JWT_SECRET}"
 ```
+
+`deployment.workers_dev` and `deployment.preview_urls` set the matching keys in the generated wrangler config. Set `workers_dev: true` to keep the workers.dev URL alongside a custom domain.
 
 **Environment Variables**:
 - `GITHUB_CLIENT_SECRET`: GitHub OAuth secret
@@ -494,11 +524,15 @@ Examples:
 ```yaml
 - name: Deploy to staging
   env:
+    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     GITHUB_CLIENT_SECRET: ${{ secrets.GH_CLIENT_SECRET_STAGING }}
     JWT_SECRET: ${{ secrets.JWT_SECRET_STAGING }}
+    MAILGUN_API_KEY: ${{ secrets.MAILGUN_API_KEY }}  # If Mailgun is configured
   run: |
-    ./scripts/setup.sh --config config/staging.yaml
+    ./scripts/setup.sh --config config/staging.yaml --yes
 ```
+
+A secret that the config file omits, or sets to `"${VAR}"`, comes from the environment.
 
 ### Scheduled Backups
 
@@ -542,7 +576,7 @@ which wrangler node cargo worker-build
 
 # Install missing tools
 npm install -g wrangler
-cargo install worker-build
+cargo install worker-build --version 0.9.0
 ```
 
 **Configuration not loading**:

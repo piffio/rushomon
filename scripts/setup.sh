@@ -11,6 +11,7 @@
 #   --config FILE    Load configuration from file
 #   --update         Update existing deployment
 #   --dry-run        Preview configuration without deploying
+#   -y, --yes        Deploy without asking for confirmation (for CI)
 #   --help           Show this help message
 #
 # Examples:
@@ -19,6 +20,7 @@
 #   ./scripts/setup.sh --config config/staging.yaml      # Use existing config
 #   ./scripts/setup.sh --config config/production.yaml --update
 #   ./scripts/setup.sh --config config/staging.yaml --dry-run  # Preview existing config
+#   ./scripts/setup.sh --config config/production.yaml --yes  # CI, no prompts
 #
 # Domain Types:
 #   - Custom Domain: Your own domain (requires DNS setup with Cloudflare)
@@ -51,6 +53,7 @@ source "$LIB_DIR/deployment.sh"
 CONFIG_FILE=""
 UPDATE_MODE=false
 DRY_RUN=false
+ASSUME_YES=false
 
 # Default values
 export ENVIRONMENT_NAME="production"
@@ -61,29 +64,37 @@ export MAIN_DOMAIN=""
 export API_DOMAIN=""
 export REDIRECT_DOMAIN=""
 export SKIP_ROUTES="false"  # Whether to skip routes generation (for workers.dev)
+export WORKERS_DEV=""  # If empty, the wrangler config uses DOMAIN_TYPE
+export PREVIEW_URLS=""  # If empty, the wrangler config uses DOMAIN_TYPE
+# Secrets keep any value already in the environment. A config file refers to
+# secrets as "${VAR}". load_config expands those references after this point.
 export GITHUB_ENABLED=true
 export GITHUB_CLIENT_ID=""
-export GITHUB_CLIENT_SECRET=""
+export GITHUB_CLIENT_SECRET="${GITHUB_CLIENT_SECRET:-}"
 export GOOGLE_ENABLED=false
 export GOOGLE_CLIENT_ID=""
-export GOOGLE_CLIENT_SECRET=""
-export JWT_SECRET=""
+export GOOGLE_CLIENT_SECRET="${GOOGLE_CLIENT_SECRET:-}"
+export JWT_SECRET="${JWT_SECRET:-}"
 export MAILGUN_DOMAIN=""
 export MAILGUN_BASE_URL=""
 export MAILGUN_FROM=""
-export MAILGUN_API_KEY=""
+export MAILGUN_API_KEY="${MAILGUN_API_KEY:-}"
 export POLAR_ENABLED=false
-export POLAR_ACCESS_TOKEN=""
-export POLAR_WEBHOOK_SECRET=""
+export POLAR_ACCESS_TOKEN="${POLAR_ACCESS_TOKEN:-}"
+export POLAR_WEBHOOK_SECRET="${POLAR_WEBHOOK_SECRET:-}"
 export POLAR_PRO_MONTHLY_PRODUCT_ID=""
 export POLAR_PRO_ANNUAL_PRODUCT_ID=""
 export POLAR_BUSINESS_MONTHLY_PRODUCT_ID=""
 export POLAR_BUSINESS_ANNUAL_PRODUCT_ID=""
 export ENABLE_KV_RATE_LIMITING=false
+export COLLISION_THRESHOLD=""
+export DOCS_URL=""
 export R2_BACKUP_BUCKET=""
 export R2_ASSETS_BUCKET_NAME=""
 export SAVE_CONFIG=true
 export CLOUDFLARE_ACCOUNT_ID=""
+export CF_ZONE_ID=""
+export CF_SAAS_API_TOKEN="${CF_SAAS_API_TOKEN:-}"
 export D1_DATABASE_ID=""
 export KV_NAMESPACE_ID=""
 
@@ -106,6 +117,10 @@ parse_arguments() {
         ;;
       --dry-run)
         DRY_RUN=true
+        shift
+        ;;
+      --yes|-y)
+        ASSUME_YES=true
         shift
         ;;
       --help)
@@ -678,13 +693,14 @@ main() {
   fi
 
   # Confirm deployment
-  if ! prompt_yes_no "Proceed with deployment?" "y"; then
+  if [ "$ASSUME_YES" != true ] && ! prompt_yes_no "Proceed with deployment?" "y"; then
     info "Deployment cancelled"
     exit 0
   fi
 
   # Generate wrangler config filename
-  local wrangler_config="wrangler.${ENVIRONMENT_NAME}.toml"
+  # deploy_environment changes directory as it builds. The path must be absolute.
+  local wrangler_config="$PROJECT_ROOT/wrangler.${ENVIRONMENT_NAME}.toml"
 
   # Deploy environment
   if ! deploy_environment "$wrangler_config" "$PROJECT_ROOT"; then

@@ -166,6 +166,22 @@ load_config() {
   success "Configuration loaded"
 }
 
+# Print a config value, or the default if the key is missing or null.
+# yq's "//" operator also replaces false. Read booleans with this function.
+yq_value() {
+  local config_file="$1"
+  local path="$2"
+  local default="$3"
+  local value
+
+  value=$(yq eval "$path" "$config_file")
+  if [ "$value" = "null" ]; then
+    echo "$default"
+  else
+    echo "$value"
+  fi
+}
+
 load_config_with_yq() {
   local config_file="$1"
 
@@ -176,32 +192,90 @@ load_config_with_yq() {
   export REDIRECT_DOMAIN=$(yq eval '.domains.redirect // ""' "$config_file")
 
   # OAuth configuration
-  export GITHUB_ENABLED=$(yq eval '.oauth.github.enabled // true' "$config_file")
-  export GITHUB_CLIENT_ID=$(expand_env_var "$(yq eval '.oauth.github.client_id // ""' "$config_file")")
-  export GITHUB_CLIENT_SECRET=$(expand_env_var "$(yq eval '.oauth.github.client_secret // ""' "$config_file")")
+  # The Worker turns a provider on if its client ID is set. A disabled provider gets an empty client ID.
+  export GITHUB_ENABLED=$(yq_value "$config_file" '.oauth.github.enabled' true)
+  if [ "$GITHUB_ENABLED" = true ]; then
+    export GITHUB_CLIENT_ID=$(expand_env_var "$(yq eval '.oauth.github.client_id // ""' "$config_file")")
+    export GITHUB_CLIENT_SECRET=$(config_secret "$config_file" '.oauth.github.client_secret' GITHUB_CLIENT_SECRET)
+  else
+    export GITHUB_CLIENT_ID=""
+    export GITHUB_CLIENT_SECRET=""
+  fi
 
-  export GOOGLE_ENABLED=$(yq eval '.oauth.google.enabled // false' "$config_file")
-  export GOOGLE_CLIENT_ID=$(expand_env_var "$(yq eval '.oauth.google.client_id // ""' "$config_file")")
-  export GOOGLE_CLIENT_SECRET=$(expand_env_var "$(yq eval '.oauth.google.client_secret // ""' "$config_file")")
+  export GOOGLE_ENABLED=$(yq_value "$config_file" '.oauth.google.enabled' false)
+  if [ "$GOOGLE_ENABLED" = true ]; then
+    export GOOGLE_CLIENT_ID=$(expand_env_var "$(yq eval '.oauth.google.client_id // ""' "$config_file")")
+    export GOOGLE_CLIENT_SECRET=$(config_secret "$config_file" '.oauth.google.client_secret' GOOGLE_CLIENT_SECRET)
+  else
+    export GOOGLE_CLIENT_ID=""
+    export GOOGLE_CLIENT_SECRET=""
+  fi
 
   # Deployment configuration
   export ENVIRONMENT_NAME=$(yq eval '.deployment.environment_name // "production"' "$config_file")
   export WORKER_NAME=$(yq eval '.deployment.worker_name // "rushomon-production"' "$config_file")
   export DOMAIN_TYPE=$(yq eval '.deployment.domain_type // "custom"' "$config_file")
-  export SKIP_ROUTES=$(yq eval '.deployment.skip_routes // "false"' "$config_file")
-  export SAVE_CONFIG=$(yq eval '.deployment.save_config // true' "$config_file")
+  export SKIP_ROUTES=$(yq_value "$config_file" '.deployment.skip_routes' false)
+  export SAVE_CONFIG=$(yq_value "$config_file" '.deployment.save_config' true)
+  # If a key is missing, the value is empty. generate_wrangler_config then uses domain_type.
+  export WORKERS_DEV=$(yq_value "$config_file" '.deployment.workers_dev' '')
+  export PREVIEW_URLS=$(yq_value "$config_file" '.deployment.preview_urls' '')
 
   # Secrets
-  export JWT_SECRET=$(expand_env_var "$(yq eval '.secrets.jwt_secret // ""' "$config_file")")
+  export JWT_SECRET=$(config_secret "$config_file" '.secrets.jwt_secret' JWT_SECRET)
+
+  # Mailgun (optional). If mailgun.enabled is true or missing and mailgun.domain is set, Mailgun is configured.
+  if [ "$(yq_value "$config_file" '.mailgun.enabled' true)" = true ]; then
+    export MAILGUN_DOMAIN=$(yq eval '.mailgun.domain // ""' "$config_file")
+  else
+    export MAILGUN_DOMAIN=""
+  fi
+  if [ -n "$MAILGUN_DOMAIN" ]; then
+    export MAILGUN_BASE_URL=$(yq eval '.mailgun.base_url // "https://api.mailgun.net"' "$config_file")
+    export MAILGUN_FROM=$(yq eval '.mailgun.from // ""' "$config_file")
+    export MAILGUN_API_KEY=$(config_secret "$config_file" '.mailgun.api_key' MAILGUN_API_KEY)
+  else
+    export MAILGUN_BASE_URL=""
+    export MAILGUN_FROM=""
+    export MAILGUN_API_KEY=""
+  fi
+
+  # Polar billing (optional)
+  export POLAR_ENABLED=$(yq_value "$config_file" '.polar.enabled' false)
+  if [ "$POLAR_ENABLED" = true ]; then
+    export POLAR_ACCESS_TOKEN=$(config_secret "$config_file" '.polar.access_token' POLAR_ACCESS_TOKEN)
+    export POLAR_WEBHOOK_SECRET=$(config_secret "$config_file" '.polar.webhook_secret' POLAR_WEBHOOK_SECRET)
+    export POLAR_PRO_MONTHLY_PRODUCT_ID=$(yq eval '.polar.pro_monthly_product_id // ""' "$config_file")
+    export POLAR_PRO_ANNUAL_PRODUCT_ID=$(yq eval '.polar.pro_annual_product_id // ""' "$config_file")
+    export POLAR_BUSINESS_MONTHLY_PRODUCT_ID=$(yq eval '.polar.business_monthly_product_id // ""' "$config_file")
+    export POLAR_BUSINESS_ANNUAL_PRODUCT_ID=$(yq eval '.polar.business_annual_product_id // ""' "$config_file")
+    export POLAR_SANDBOX=$(yq_value "$config_file" '.polar.sandbox' true)
+  fi
 
   # Advanced options
-  export ENABLE_KV_RATE_LIMITING=$(yq eval '.advanced.enable_kv_rate_limiting // false' "$config_file")
+  export ENABLE_KV_RATE_LIMITING=$(yq_value "$config_file" '.advanced.enable_kv_rate_limiting' false)
   export R2_BACKUP_BUCKET=$(yq eval '.advanced.r2_backup_bucket // ""' "$config_file")
   export R2_ASSETS_BUCKET_NAME=$(yq eval '.advanced.r2_assets_bucket_name // ""' "$config_file")
   export COLLISION_THRESHOLD=$(yq eval '.advanced.collision_threshold // ""' "$config_file")
+  export DOCS_URL=$(yq eval '.advanced.docs_url // ""' "$config_file")
 
-  # Cloudflare
-  export CLOUDFLARE_ACCOUNT_ID=$(yq eval '.cloudflare.account_id // ""' "$config_file")
+  # Cloudflare. If the config has no account_id, keep the one check_prerequisites read from wrangler.
+  local account_id
+  account_id=$(yq eval '.cloudflare.account_id // ""' "$config_file")
+  if [ -n "$account_id" ]; then
+    export CLOUDFLARE_ACCOUNT_ID="$account_id"
+  fi
+
+  # Custom domains for organizations (Cloudflare for SaaS, optional)
+  export CF_ZONE_ID=$(yq eval '.cloudflare.zone_id // ""' "$config_file")
+  if [ -n "$CF_ZONE_ID" ]; then
+    export CF_SAAS_API_TOKEN=$(config_secret "$config_file" '.cloudflare.saas_api_token' CF_SAAS_API_TOKEN)
+    if [ -z "$CF_SAAS_API_TOKEN" ]; then
+      warning "cloudflare.zone_id is set, but CF_SAAS_API_TOKEN is empty. Custom domains for organizations stay off."
+    fi
+  else
+    export CF_SAAS_API_TOKEN=""
+  fi
 }
 
 load_config_basic() {
@@ -221,10 +295,31 @@ load_config_basic() {
   # R2 assets bucket (basic parsing)
   export R2_ASSETS_BUCKET_NAME=$(grep 'r2_assets_bucket_name:' "$config_file" | awk '{print $2}' | tr -d '"' || echo "")
 
-  # Cloudflare configuration
-  export CLOUDFLARE_ACCOUNT_ID=$(grep 'account_id:' "$config_file" | awk '{print $2}' | tr -d '"' || echo "")
+  # Cloudflare. If the config has no account_id, keep the one check_prerequisites read from wrangler.
+  local account_id
+  account_id=$(grep 'account_id:' "$config_file" | awk '{print $2}' | tr -d '"' || echo "")
+  if [ -n "$account_id" ]; then
+    export CLOUDFLARE_ACCOUNT_ID="$account_id"
+  fi
 
   warning "Basic config parsing is limited - install yq for full support: brew install yq"
+}
+
+# Print a secret from the config, expanding a "${VAR}" reference.
+# If the key is missing or empty, print the environment variable named var_name.
+config_secret() {
+  local config_file="$1"
+  local path="$2"
+  local var_name="$3"
+  local value
+
+  value=$(yq eval "$path // \"\"" "$config_file")
+  if [ -n "$value" ]; then
+    expand_env_var "$value"
+  elif [ -n "${!var_name:-}" ]; then
+    info "$var_name comes from the environment. The config doesn't set $path."
+    echo "${!var_name}"
+  fi
 }
 
 expand_env_var() {
@@ -323,17 +418,3 @@ require_command() {
     exit 1
   fi
 }
-
-# Cleanup trap
-cleanup() {
-  local exit_code=$?
-
-  if [ $exit_code -ne 0 ]; then
-    error "Script failed with exit code $exit_code"
-  fi
-
-  # Add any cleanup logic here
-  return $exit_code
-}
-
-trap cleanup EXIT
